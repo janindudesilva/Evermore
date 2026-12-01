@@ -83,6 +83,7 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
           "Content-Type": "application/json",
           "Accept": "application/json",
           "User-Agent": "Evermore-Express-Chat-Proxy",
+          "x-internal-key": process.env.EVERMORE_INTERNAL_API_KEY,
         },
         body: JSON.stringify({
           message: cleanMessage,
