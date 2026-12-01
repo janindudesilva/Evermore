@@ -2,18 +2,21 @@ import express from "express";
 import cors from "cors";
 import morgan from "morgan";
 import dotenv from "dotenv";
-import mongoose from "mongoose";
-import { connectDB } from "./config/db.js";
+import { connectDB, getDatabaseHealth } from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import inquiryRoutes from "./routes/inquiryRoutes.js";
+import chatRoutes from "./routes/chatRoutes.js";
 import { notFound, errorHandler } from "./middleware/errorHandler.js";
 import { generalRateLimiter } from "./middleware/rateLimiter.js";
 
 dotenv.config();
 
 const app = express();
+
+// Trust reverse proxy (Netlify / Render / Cloudflare / Railway)
+app.set("trust proxy", 1);
 
 // Security headers
 app.use((req, res, next) => {
@@ -54,13 +57,31 @@ if (!isTestEnv) {
 // Global rate limiter for API routes
 app.use("/api", generalRateLimiter);
 
-// Health check endpoint
-app.get("/api/health", (req, res) => {
+// Root API status endpoint
+app.get("/", (req, res) => {
   res.json({
-    status: "ok",
+    app: "EVERMORE Backend API",
+    status: "online",
+    frontend: "http://localhost:5173",
+    health: "/api/health",
+    message:
+      "This is the EVERMORE API server. To browse and interact with the store, please open the frontend at http://localhost:5173",
+  });
+});
+
+// Health check endpoint
+app.get("/api/health", async (req, res) => {
+  const dbHealth = await getDatabaseHealth();
+  const isHealthy = dbHealth.connected && dbHealth.ping;
+  const statusCode = isHealthy ? 200 : 503;
+
+  res.status(statusCode).json({
+    status: isHealthy ? "ok" : "degraded",
     app: "EVERMORE API",
     time: new Date().toISOString(),
-    database: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+    database: dbHealth.state,
+    ping: dbHealth.ping ? "ok" : "failed",
+    transactionsSupported: dbHealth.supportsTransactions,
   });
 });
 
@@ -69,6 +90,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/inquiries", inquiryRoutes);
+app.use("/api/chat", chatRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
@@ -79,7 +101,12 @@ const PORT = process.env.PORT || 5000;
 export default app;
 
 if (!isTestEnv) {
-  connectDB().then(() => {
-    app.listen(PORT, () => console.log(`EVERMORE API running on port ${PORT}`));
-  });
+  connectDB()
+    .then(() => {
+      app.listen(PORT, () => console.log(`EVERMORE API running on port ${PORT}`));
+    })
+    .catch((err) => {
+      console.error(`Fatal startup failure: unable to connect to database (${err.message})`);
+      process.exit(1);
+    });
 }
