@@ -89,7 +89,7 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
           message: cleanMessage,
           context: sessionContext,
         }),
-        signal: AbortSignal.timeout(25000), // 25-second timeout guard to accommodate cold-starts
+        signal: AbortSignal.timeout(90000), // 90-second timeout guard as the AI service may need time to wake up
       });
 
       if (!resp.ok) {
