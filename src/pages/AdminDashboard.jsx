@@ -384,7 +384,7 @@ export default function AdminDashboard() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-16 sm:pb-24">
+    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-10 pb-16 sm:pb-24">
       <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
         <div>
           <p className="font-mono-label text-xs uppercase text-muted mb-1">Admin Panel</p>
@@ -392,14 +392,14 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-8">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
         <Stat icon={Package} label="Active Products" value={productsPagination.total || items.length} />
         <Stat icon={ShoppingBag} label="Orders Recorded" value={ordersPagination.total || orders.length} />
         <Stat icon={MessageSquare} label="Inquiries" value={inquiriesPagination.total || inquiries.length} />
         <Stat icon={LayoutGrid} label="Categories" value={4} />
       </div>
 
-      <div className="flex gap-2 mb-6 bg-card border border-line rounded-full p-1.5 w-fit flex-wrap">
+      <div className="flex gap-1.5 sm:gap-2 mb-6 bg-card border border-line rounded-2xl sm:rounded-full p-1.5 w-full sm:w-fit overflow-x-auto">
         <TabButton active={tab === "products"} onClick={() => setTab("products")}>
           Products ({productsPagination.total || items.length})
         </TabButton>
@@ -412,8 +412,8 @@ export default function AdminDashboard() {
       </div>
 
       {tab === "products" && (
-        <div className="grid md:grid-cols-[1fr_360px] gap-6">
-          <div className="bg-card border border-line rounded-2xl overflow-hidden flex flex-col justify-between">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+          <div className="lg:col-span-7 xl:col-span-8 bg-card border border-line rounded-2xl overflow-hidden flex flex-col justify-between shadow-xs">
             <div>
               <div className="p-4 bg-paper/50 border-b border-line flex items-center justify-between">
                 <h3 className="font-medium text-sm">
@@ -493,7 +493,7 @@ export default function AdminDashboard() {
           </div>
 
           {/* Create / Edit Form */}
-          <div className="bg-card border border-line rounded-2xl p-5 h-fit">
+          <div className="lg:col-span-5 xl:col-span-4 bg-card border border-line rounded-2xl p-5 h-fit lg:sticky lg:top-24 shadow-xs">
             <div className="flex items-center justify-between mb-4 border-b border-line pb-3">
               <h3 className="font-medium text-sm flex items-center gap-2">
                 <Plus size={16} className="text-gold" />

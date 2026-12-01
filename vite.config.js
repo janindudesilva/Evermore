@@ -5,6 +5,9 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    watch: {
+      ignored: ['**/tmp/**', '**/Backend/**', '**/node_modules/**', '**/.git/**'],
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:5000',

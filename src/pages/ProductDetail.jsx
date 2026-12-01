@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, Minus, Plus, ShieldCheck, Truck, RefreshCcw, Heart, Star, AlertCircle } from "lucide-react";
 import GarmentIcon from "../components/GarmentIcon";
 import { useCart } from "../context/CartContext";
+import { useWishlist } from "../context/WishlistContext";
 import { getProductByIdApi } from "../utils/api";
 
 export default function ProductDetail() {
@@ -17,36 +18,12 @@ export default function ProductDetail() {
   const [size, setSize] = useState("");
   const [qty, setQty] = useState(1);
   const [added, setAdded] = useState(false);
-  const [isWishlisted, setIsWishlisted] = useState(false);
   const { addItem } = useCart();
-
-  // Wishlist initialization
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("evermore_wishlist") || "[]");
-      if (Array.isArray(saved) && id) {
-        setIsWishlisted(saved.includes(id));
-      }
-    } catch (e) {
-      // Ignore JSON error
-    }
-  }, [id]);
+  const { isWishlisted: checkWishlisted, toggleWishlist: toggleWishlistContext } = useWishlist();
+  const isWishlisted = checkWishlisted(id);
 
   const toggleWishlist = () => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("evermore_wishlist") || "[]");
-      let updated;
-      if (saved.includes(id)) {
-        updated = saved.filter((item) => item !== id);
-        setIsWishlisted(false);
-      } else {
-        updated = [...saved, id];
-        setIsWishlisted(true);
-      }
-      localStorage.setItem("evermore_wishlist", JSON.stringify(updated));
-    } catch (e) {
-      console.error("Wishlist toggle error:", e);
-    }
+    toggleWishlistContext(id);
   };
 
   const fetchProduct = useCallback(async () => {
@@ -93,11 +70,11 @@ export default function ProductDetail() {
 
   if (loading) {
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 sm:pb-24 animate-pulse">
+      <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-8 pb-16 sm:pb-24 animate-pulse">
         <div className="h-4 bg-card rounded w-36 mb-6" />
-        <div className="grid md:grid-cols-2 gap-8 md:gap-10">
-          <div className="aspect-square rounded-3xl bg-card border border-line" />
-          <div className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
+          <div className="lg:col-span-7 aspect-square rounded-3xl bg-card border border-line" />
+          <div className="lg:col-span-5 space-y-4">
             <div className="h-4 bg-card rounded w-24" />
             <div className="h-8 bg-card rounded w-3/4" />
             <div className="h-6 bg-card rounded w-20" />
@@ -111,7 +88,7 @@ export default function ProductDetail() {
 
   if (error || !product) {
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-24 text-center">
+      <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-10 pb-24 text-center">
         <div className="bg-card border border-line rounded-3xl p-10 max-w-md mx-auto">
           <AlertCircle size={36} className="mx-auto mb-3 text-wine" />
           <h2 className="font-display text-2xl font-semibold mb-2">Garment Not Found</h2>
@@ -130,7 +107,7 @@ export default function ProductDetail() {
   const hasImages = product.images && product.images.length > 0;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 sm:pb-24">
+    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-8 pb-16 sm:pb-24">
       <div className="flex items-center justify-between mb-6 text-sm flex-wrap gap-2">
         <button
           onClick={() => navigate(-1)}
@@ -146,9 +123,9 @@ export default function ProductDetail() {
         </p>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-8 md:gap-10">
-        <div>
-          <div className="tag-notch relative aspect-square rounded-3xl bg-card border border-line flex items-center justify-center overflow-hidden">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-16 items-start">
+        <div className="lg:col-span-7">
+          <div className="tag-notch relative aspect-square rounded-3xl bg-card border border-line flex items-center justify-center overflow-hidden shadow-xs">
             {product.tag && (
               <span className="absolute top-4 left-7 z-10 font-mono-label text-[9px] sm:text-[10px] uppercase bg-wine text-paper px-2 sm:px-2.5 py-1 rounded-full max-w-[calc(100%-3rem)] truncate">
                 {product.tag}
@@ -188,7 +165,7 @@ export default function ProductDetail() {
           )}
         </div>
 
-        <div>
+        <div className="lg:col-span-5 lg:sticky lg:top-24">
           <p className="font-mono-label text-xs uppercase text-muted mb-2">
             THE EVERMORE · {product.category}
           </p>

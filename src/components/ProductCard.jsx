@@ -1,41 +1,18 @@
-import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Heart } from "lucide-react";
 import GarmentIcon from "./GarmentIcon";
+import { useWishlist } from "../context/WishlistContext";
 
 export default function ProductCard({ product }) {
   const prodId = product._id || product.id;
   const hasImage = product.images && product.images.length > 0;
-  const [isWishlisted, setIsWishlisted] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("evermore_wishlist") || "[]");
-      if (Array.isArray(saved) && prodId) {
-        setIsWishlisted(saved.includes(prodId));
-      }
-    } catch (e) {
-      // Ignore JSON parse errors
-    }
-  }, [prodId]);
+  const { isWishlisted: checkWishlisted, toggleWishlist } = useWishlist();
+  const isWishlisted = checkWishlisted(prodId);
 
   const handleToggleWishlist = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    try {
-      const saved = JSON.parse(localStorage.getItem("evermore_wishlist") || "[]");
-      let updated;
-      if (saved.includes(prodId)) {
-        updated = saved.filter((id) => id !== prodId);
-        setIsWishlisted(false);
-      } else {
-        updated = [...saved, prodId];
-        setIsWishlisted(true);
-      }
-      localStorage.setItem("evermore_wishlist", JSON.stringify(updated));
-    } catch (err) {
-      console.error("Card wishlist error:", err);
-    }
+    toggleWishlist(prodId);
   };
 
   return (

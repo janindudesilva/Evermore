@@ -163,3 +163,15 @@ export async function updateInquiryStatusApi(id, status, notes = "") {
     body: JSON.stringify({ status, notes }),
   });
 }
+
+/**
+ * Send customer message to the Evermore AI Assistant via Express proxy.
+ * Automatically attaches Authorization header if signed in.
+ */
+export async function sendChatMessageApi(message, sessionId = null) {
+  const response = await fetchJson("/api/chat", {
+    method: "POST",
+    body: JSON.stringify({ message, sessionId }),
+  });
+  return response.data;
+}

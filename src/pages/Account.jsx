@@ -95,11 +95,11 @@ export default function Account() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-16 sm:pb-24">
+    <div className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-10 pb-16 sm:pb-24">
       <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
         <div>
           <p className="font-mono-label text-xs uppercase text-muted mb-1">My Account</p>
-          <h1 className="font-display text-3xl font-semibold">Welcome back, {user.name}</h1>
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold">Welcome back, {user.name}</h1>
           <p className="text-sm text-muted">{user.email}</p>
         </div>
         <button
@@ -110,8 +110,8 @@ export default function Account() {
         </button>
       </div>
 
-      <div className="grid md:grid-cols-3 gap-6 mb-10">
-        <div className="md:col-span-1 bg-card border border-line rounded-2xl p-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 mb-10 items-start">
+        <div className="lg:col-span-4 bg-card border border-line rounded-2xl p-5 sm:p-6 lg:sticky lg:top-24 shadow-xs">
           <div className="flex items-center gap-2 mb-3">
             <MapPin size={18} className="text-moss" />
             <h3 className="font-medium text-sm">Saved Delivery Details</h3>
@@ -169,7 +169,7 @@ export default function Account() {
           </form>
         </div>
 
-        <div className="md:col-span-2">
+        <div className="lg:col-span-8">
           <h2 className="font-display text-xl font-semibold mb-4">Order History</h2>
           {loading ? (
             <div className="bg-card border border-line rounded-2xl p-8 text-center text-muted text-sm">

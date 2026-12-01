@@ -49,13 +49,13 @@ export default function Contact() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-16 sm:pb-24">
+    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-10 pb-16 sm:pb-24">
       <h1 className="font-display text-3xl sm:text-4xl font-semibold mb-2">Contact Us</h1>
       <p className="text-muted text-sm sm:text-base mb-8 sm:mb-10 max-w-lg">
         Questions about sizing, an order, or atelier craftsmanship? Our studio team is here to assist.
       </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-8 sm:mb-10">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8 sm:mb-10">
         {cards.map((c) => (
           <div key={c.title} className="bg-card border border-line rounded-2xl p-4 sm:p-5">
             <span className="w-9 h-9 rounded-full bg-paper border border-line flex items-center justify-center mb-3">
@@ -68,8 +68,8 @@ export default function Contact() {
         ))}
       </div>
 
-      <div className="grid md:grid-cols-2 gap-6">
-        <div className="bg-card border border-line rounded-2xl p-5 sm:p-7">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+        <div className="lg:col-span-7 bg-card border border-line rounded-3xl p-6 sm:p-8 shadow-xs">
           <p className="font-mono-label text-xs uppercase text-muted mb-1">Message Atelier</p>
           <h2 className="font-display text-xl font-semibold mb-5">Send an Inquiry</h2>
 
@@ -151,7 +151,7 @@ export default function Contact() {
           </form>
         </div>
 
-        <div className="bg-card border border-line rounded-2xl p-5 sm:p-7">
+        <div className="lg:col-span-5 bg-card border border-line rounded-3xl p-6 sm:p-8 shadow-xs lg:sticky lg:top-24">
           <p className="font-mono-label text-xs uppercase text-muted mb-1">Common Questions</p>
           <h2 className="font-display text-xl font-semibold mb-5">FAQs</h2>
           <div className="space-y-2.5">

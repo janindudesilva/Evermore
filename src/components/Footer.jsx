@@ -45,14 +45,14 @@ export default function Footer() {
   };
 
   return (
-    <footer className="mt-16 sm:mt-24">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-10">
-        <div className="bg-card border border-line rounded-3xl px-5 sm:px-8 py-8 sm:py-12 text-center mb-10 sm:mb-14">
+    <footer className="mt-16 sm:mt-24 border-t border-line/60 bg-paper">
+      <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-10 sm:pt-14 pb-10 sm:pb-14">
+        <div className="bg-card border border-line rounded-3xl px-5 sm:px-8 lg:px-12 py-8 sm:py-12 text-center mb-10 sm:mb-14 shadow-xs">
           <p className="font-mono-label text-xs text-muted uppercase mb-3">Stay Stitched In</p>
           <h3 className="font-display text-2xl sm:text-3xl font-semibold mb-3">
             {mode === "subscribe" ? "Join the mailing list" : "Unsubscribe from mailing list"}
           </h3>
-          <p className="text-ink-soft text-sm sm:text-base mb-7 max-w-md mx-auto">
+          <p className="text-ink-soft text-sm sm:text-base mb-7 max-w-lg mx-auto">
             {mode === "subscribe"
               ? "New drops, restocks, and seasonal previews — delivered thoughtfully."
               : "Enter your email address to remove yourself from our newsletter list."}
@@ -69,7 +69,7 @@ export default function Footer() {
             </div>
           )}
 
-          <form className="max-w-sm mx-auto space-y-3" onSubmit={handleSubmit}>
+          <form className="max-w-md mx-auto space-y-3" onSubmit={handleSubmit}>
             <div className="flex flex-col sm:flex-row items-center gap-2.5">
               <input
                 type="email"
@@ -82,7 +82,7 @@ export default function Footer() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full sm:w-auto rounded-full bg-moss text-paper px-5 py-2.5 text-sm font-medium whitespace-nowrap hover:bg-moss/90 transition-colors disabled:opacity-50"
+                className="w-full sm:w-auto rounded-full bg-moss text-paper px-6 py-2.5 text-sm font-medium whitespace-nowrap hover:bg-moss/90 transition-colors disabled:opacity-50"
               >
                 {loading ? "Processing..." : mode === "subscribe" ? "Subscribe" : "Unsubscribe"}
               </button>
@@ -131,18 +131,18 @@ export default function Footer() {
           </form>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-8 pb-10 border-b border-line">
-          <div className="col-span-2 md:col-span-1">
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-8 lg:gap-10 pb-10 sm:pb-12 border-b border-line">
+          <div className="col-span-2 md:col-span-1 lg:col-span-2">
             <div className="flex items-center gap-2 font-display font-semibold mb-2">
               <img src={logo} alt="The Evermore Logo" className="w-6 h-6 rounded-full object-cover" />
               THE EVERMORE
             </div>
-            <p className="text-sm text-muted mb-4">Considered clothing, made to last.</p>
+            <p className="text-sm text-muted mb-4 max-w-xs">Considered clothing, made from natural fibers and crafted to last.</p>
             <div className="flex gap-2">
               {[AtSign, MessageSquare, CirclePlay].map((Icon, i) => (
                 <span
                   key={i}
-                  className="w-8 h-8 rounded-full bg-paper border border-line flex items-center justify-center"
+                  className="w-8 h-8 rounded-full bg-paper border border-line flex items-center justify-center text-ink-soft hover:text-ink hover:border-gold transition-colors"
                 >
                   <Icon size={14} strokeWidth={1.75} />
                 </span>

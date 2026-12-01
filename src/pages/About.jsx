@@ -2,10 +2,10 @@ import GarmentIcon from "../components/GarmentIcon";
 
 export default function About() {
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-16 sm:pb-24">
+    <div className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-10 pb-16 sm:pb-24">
       <p className="font-mono-label text-xs uppercase text-muted mb-2">Our Story</p>
-      <h1 className="font-display text-3xl sm:text-4xl font-semibold mb-6">Made to be worn, not archived.</h1>
-      <p className="text-ink-soft text-base sm:text-lg mb-8 sm:mb-10 max-w-2xl">
+      <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold mb-6">Made to be worn, not archived.</h1>
+      <p className="text-ink-soft text-base sm:text-lg lg:text-xl mb-8 sm:mb-12 max-w-3xl leading-relaxed">
         THE EVERMORE started as a small run of ten jackets sewn in a single workshop. We still work with the
         same principle: fewer pieces, better fabric, made to outlast a season.
       </p>

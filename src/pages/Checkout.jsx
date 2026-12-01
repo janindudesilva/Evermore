@@ -266,8 +266,8 @@ export default function Checkout() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-16 sm:pb-24 grid md:grid-cols-[1fr_340px] gap-8 md:gap-10">
-      <div>
+    <div className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-10 pb-16 sm:pb-24 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+      <div className="lg:col-span-7 xl:col-span-8">
         <h1 className="font-display text-2xl sm:text-3xl font-semibold mb-6">Checkout</h1>
 
         {!user && (
@@ -385,8 +385,8 @@ export default function Checkout() {
         </form>
       </div>
 
-      <div className="bg-card border border-line rounded-2xl p-6 h-fit">
-        <h3 className="font-medium mb-4">Order Summary</h3>
+      <div className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-24 bg-card border border-line rounded-3xl p-6 sm:p-7 shadow-xs">
+        <h3 className="font-display font-semibold text-base mb-4 text-ink">Order Summary</h3>
         <div className="space-y-2 mb-4">
           {items.map((i) => (
             <div key={i.key} className="flex justify-between text-sm">

@@ -76,9 +76,12 @@ export default function JacketVideoScrubber({ product }) {
     ctx.drawImage(img, 0, 0);
   };
 
-  // Step 4: Animation loop for ultra-smooth rendering
+  // Step 4: Animation loop with reduced-motion respect
   useEffect(() => {
     let animId;
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let isReduced = mediaQuery.matches;
+
     const tick = () => {
       if (framesLoaded) {
         let wrapped = targetProgressRef.current % 1;
@@ -86,11 +89,32 @@ export default function JacketVideoScrubber({ product }) {
         const frameIndex = Math.floor(wrapped * TOTAL_FRAMES) % TOTAL_FRAMES;
         drawFrame(frameIndex);
       }
-      animId = requestAnimationFrame(tick);
+      if (!isReduced) {
+        animId = requestAnimationFrame(tick);
+      }
     };
 
-    animId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animId);
+    if (!isReduced) {
+      animId = requestAnimationFrame(tick);
+    } else if (framesLoaded) {
+      drawFrame(0);
+    }
+
+    const handleMediaChange = (e) => {
+      isReduced = e.matches;
+      if (!isReduced) {
+        animId = requestAnimationFrame(tick);
+      } else if (animId) {
+        cancelAnimationFrame(animId);
+      }
+    };
+
+    mediaQuery.addEventListener("change", handleMediaChange);
+
+    return () => {
+      if (animId) cancelAnimationFrame(animId);
+      mediaQuery.removeEventListener("change", handleMediaChange);
+    };
   }, [framesLoaded]);
 
   // Initial draw when all frames complete loading
@@ -199,7 +223,8 @@ export default function JacketVideoScrubber({ product }) {
   return (
     <div
       ref={boxRef}
-      className="relative w-full aspect-square rounded-2xl sm:rounded-3xl bg-black border border-gold/30 flex flex-col items-center justify-center overflow-hidden shadow-2xl group select-none transition-all duration-300 hover:border-gold/60 cursor-grab active:cursor-grabbing"
+      style={{ touchAction: "pan-y" }}
+      className="relative w-full aspect-square max-h-[440px] sm:max-h-[500px] lg:max-h-[560px] rounded-2xl sm:rounded-3xl bg-black border border-gold/30 flex flex-col items-center justify-center overflow-hidden shadow-2xl group select-none transition-all duration-300 hover:border-gold/60 cursor-grab active:cursor-grabbing mx-auto"
       onMouseDown={handlePointerDown}
       onMouseMove={handlePointerMove}
       onMouseUp={handlePointerUp}

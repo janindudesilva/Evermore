@@ -34,12 +34,12 @@ export default function SignIn() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 sm:pb-24">
+    <div className="w-full max-w-[1100px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-16 sm:pb-24">
       <Link to="/" className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink mb-6">
         <ArrowLeft size={15} /> Back to home
       </Link>
 
-      <div className="grid md:grid-cols-2 gap-0 bg-card border border-line rounded-3xl overflow-hidden">
+      <div className="grid md:grid-cols-2 gap-0 bg-card border border-line rounded-3xl overflow-hidden shadow-xs">
         <div className="hidden md:flex flex-col justify-between bg-moss text-paper p-10 relative">
           <span className="font-mono-label text-xs uppercase bg-paper/15 w-fit px-2.5 py-1 rounded-full">
             THE EVERMORE

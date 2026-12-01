@@ -12,15 +12,18 @@ import Contact from "./pages/Contact";
 import About from "./pages/About";
 import Account from "./pages/Account";
 import AdminDashboard from "./pages/AdminDashboard";
+import ChatWidget from "./components/ChatWidget";
 import { CartProvider } from "./context/CartContext";
 import { AuthProvider } from "./context/AuthContext";
+import { WishlistProvider } from "./context/WishlistContext";
 
 export default function App() {
   return (
     <AuthProvider>
-      <CartProvider>
-        <div className="min-h-screen flex flex-col bg-paper text-ink">
-          <Navbar />
+      <WishlistProvider>
+        <CartProvider>
+          <div className="min-h-screen flex flex-col bg-paper text-ink">
+            <Navbar />
           <main className="flex-1">
             <Routes>
               <Route path="/" element={<Home />} />
@@ -37,8 +40,10 @@ export default function App() {
             </Routes>
           </main>
           <Footer />
+          <ChatWidget />
         </div>
       </CartProvider>
-    </AuthProvider>
-  );
+    </WishlistProvider>
+  </AuthProvider>
+);
 }
