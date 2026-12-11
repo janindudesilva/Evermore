@@ -1,6 +1,8 @@
 import User from "../models/User.js";
 import { generateToken } from "../utils/generateToken.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
+import { createGuestChatSession, rotateUserChatSession } from "../routes/chatRoutes.js";
+import { getChatSessionStore } from "../services/chatSessionStore.js";
 
 export async function register(req, res) {
   try {
@@ -54,10 +56,28 @@ export async function login(req, res) {
     }
 
     const token = generateToken(user);
-    return ApiResponse.success(res, "Signed in successfully", { user, token });
+    let chatSessionId;
+    try {
+      chatSessionId = await rotateUserChatSession(user._id, getChatSessionStore(req));
+    } catch {
+      return ApiResponse.error(res, "Could not start a new account session. Please try signing in again.", 503);
+    }
+    return ApiResponse.success(res, "Signed in successfully", { user, token, chatSessionId });
   } catch (err) {
     console.error("Login error:", err.message || "Sign in failed");
     return ApiResponse.error(res, "Sign in failed. Please try again.", 500);
+  }
+}
+
+export async function logout(req, res) {
+  try {
+    if (req.user?._id) {
+      await rotateUserChatSession(req.user._id, getChatSessionStore(req));
+    }
+    const chatSessionId = createGuestChatSession();
+    return ApiResponse.success(res, "Signed out successfully", { chatSessionId });
+  } catch {
+    return ApiResponse.error(res, "Could not close the account chat session. Please try again.", 503);
   }
 }
 
