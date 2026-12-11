@@ -57,10 +57,10 @@ test("Rate Limiter Middleware — Blocks requests exceeding threshold with 429",
     message: "Rate limit exceeded",
   });
 
-  const makeReq = () => {
+  const makeReq = (ip = "192.0.2.10", forwardedFor = "192.0.2.10") => {
     let statusCode = 200;
     let jsonBody = null;
-    const req = { headers: { "x-forwarded-for": "192.168.1.100" } };
+    const req = { ip, headers: { "x-forwarded-for": forwardedFor } };
     const res = {
       setHeader: () => {},
       status: (code) => {
@@ -92,7 +92,8 @@ test("Rate Limiter Middleware — Blocks requests exceeding threshold with 429",
   assert.equal(r3.nextCalled, true);
 
   // 4th request -> blocked with 429!
-  const r4 = makeReq();
+  const r4 = makeReq("192.0.2.10", "192.0.2.20");
   assert.equal(r4.nextCalled, false, "4th request should be blocked by rate limiter");
   assert.equal(r4.statusCode, 429, "Status code must be 429 Too Many Requests");
+  assert.equal(makeReq("192.0.2.20").nextCalled, true);
 });
