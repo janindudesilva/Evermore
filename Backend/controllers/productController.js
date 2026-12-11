@@ -42,7 +42,7 @@ export async function getProducts(req, res) {
 
     const total = await Product.countDocuments(filter);
     const products = await Product.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit);
 

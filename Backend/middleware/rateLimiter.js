@@ -14,9 +14,8 @@ export function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 100, messag
   }, Math.max(windowMs, 60000)).unref();
 
   return (req, res, next) => {
-    // Derive client IP (respecting proxy headers if behind Netlify/Nginx)
-    const forwarded = req.headers["x-forwarded-for"];
-    const ip = (forwarded ? forwarded.split(",")[0].trim() : req.socket?.remoteAddress) || "unknown-ip";
+    // Express derives the address from the configured trusted proxy hops.
+    const ip = req.ip || req.socket?.remoteAddress || "unknown-ip";
     const now = Date.now();
 
     let record = hits.get(ip);

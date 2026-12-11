@@ -15,8 +15,9 @@ dotenv.config();
 
 const app = express();
 
-// Trust reverse proxy (Netlify / Render / Cloudflare / Railway)
-app.set("trust proxy", 1);
+// Match the number of trusted reverse proxy hops in front of Express.
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
+app.set("trust proxy", Number.isSafeInteger(proxyHops) && proxyHops >= 0 ? proxyHops : 0);
 
 // Security headers
 app.use((req, res, next) => {
@@ -51,7 +52,7 @@ const isTestEnv =
   Boolean(process.env.NODE_TEST_CONTEXT);
 
 if (!isTestEnv) {
-  app.use(morgan("dev"));
+  app.use(morgan(":method :status :response-time ms"));
 }
 
 // Global rate limiter for API routes
