@@ -1,357 +1,399 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  MessageSquare,
-  X,
-  Send,
-  Sparkles,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  LogIn,
-  RotateCcw,
-} from "lucide-react";
-import { sendChatMessageApi } from "../utils/api";
+import { CheckCircle2, ImageOff, LifeBuoy, MessageSquare, RotateCcw, Send, X } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import { rotateChatSessionApi, sendChatMessageApi } from "../utils/api";
 
 const QUICK_PROMPTS = [
-  "Do you have the Everyday Tee in black size M?",
-  "What items do you have in stock in size M?",
-  "Do you carry Field Jackets in size L?",
-  "Do you sell Nike shoes?",
+  { label: "Check stock", message: "What items do you have in stock?" },
+  { label: "Return policy", message: "What is your return policy?" },
+  { label: "Shipping", message: "What is your shipping policy?" },
+  { label: "Contact support", message: "How can I contact support?" },
 ];
 
+const GUIDANCE_LABELS = {
+  "/sign-in": "Sign in to your account",
+  "/register": "Create an account",
+  "/account": "Open your account",
+  "/contact": "Contact support",
+};
+
+const PRODUCT_BADGES = {
+  IN_STOCK: "In Stock",
+  OUT_OF_STOCK: "Out of Stock",
+  SIZE_UNAVAILABLE: "Size Unavailable",
+  SIZE_NOT_OFFERED: "Size Unavailable",
+  COLOR_MISMATCH: "Colour Unavailable",
+  COLOR_UNAVAILABLE: "Colour Unavailable",
+  FOUND: "Catalogue Verified",
+  MULTIPLE_MATCHES: "Catalogue Verified",
+  NO_MATCHES: "Catalogue Verified",
+  PRODUCT_NOT_FOUND: "Catalogue Verified",
+};
+
+const TRANSIENT_ACTIONS = new Set(["BACKEND_UNAVAILABLE", "STOCK_UNCONFIRMED"]);
+const CARD_ACTIONS = new Set(["FOUND", "IN_STOCK", "MULTIPLE_MATCHES"]);
+const CONTROL_CLASS = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-moss-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50";
+const WELCOME = "Hello! I’m the Evermore Shopping Assistant. Ask me about stock, sizes, colours, or store policies.";
+
+function makeMessage(id, text, sender = "bot") {
+  return { id, text, sender, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
+}
+
+function getBadgeLabel(msg) {
+  if (!msg.verified || TRANSIENT_ACTIONS.has(msg.action) || msg.requiresAuth ||
+      msg.route === "ACCOUNT_ORDER" || msg.routes?.includes("ACCOUNT_ORDER")) return null;
+  if (msg.route === "PRODUCT") return Object.hasOwn(PRODUCT_BADGES, msg.action) ? PRODUCT_BADGES[msg.action] : null;
+  return [msg.route, ...(msg.routes || [])].some((route) => route === "POLICY" || route === "CONTACT")
+    ? "Store Information" : null;
+}
+
+function verifiedCards(data) {
+  if (!data?.verified || data.route !== "PRODUCT" || !CARD_ACTIONS.has(data.action) || !Array.isArray(data.products)) return [];
+  const seen = new Set();
+  return data.products.filter((product) => {
+    if (typeof product?.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(product.id) ||
+        typeof product.name !== "string" || !product.name.trim() || seen.has(product.id)) return false;
+    seen.add(product.id);
+    return true;
+  });
+}
+
+function ProductThumbnail({ source }) {
+  const [failed, setFailed] = useState(false);
+  const imageClass = "h-12 w-12 shrink-0 rounded-lg bg-card object-cover";
+  if (!failed && typeof source === "string" && /^(?:https?:\/\/|\/(?!\/))[^\\\s]+$/i.test(source)) {
+    return <img className={imageClass} src={source} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  }
+  return <span className={`${imageClass} grid place-items-center text-muted`}><ImageOff className="h-4 w-4" aria-hidden="true" /></span>;
+}
+
+function ProductCards({ cards, comparison, close }) {
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <h4 className="mb-2 text-xs font-semibold">{comparison ? "Compare products" : "Matching products"}</h4>
+      <ul className={`grid min-w-0 gap-2 ${comparison ? "sm:grid-cols-2" : ""}`}>
+        {cards.map((product) => {
+          const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+          const availableSizes = sizes.filter((size) => Number.isInteger(product.stock?.[size]) && product.stock[size] > 0);
+          const availability = availableSizes.length ? `In stock in ${availableSizes.join(", ")}`
+            : sizes.length && sizes.every((size) => product.stock?.[size] === 0) ? "Out of stock" : "Availability unconfirmed";
+          return (
+            <li key={product.id} className="min-w-0">
+              <Link
+                to={`/product/${product.id}`}
+                onClick={close}
+                className="flex h-full min-w-0 gap-2 rounded-xl border border-line bg-paper p-2 hover:border-moss hover:bg-moss-soft/40 focus-visible:outline-2 focus-visible:outline-moss"
+              >
+                <ProductThumbnail source={product.image} />
+                <span className="min-w-0 text-xs">
+                  <span className="block font-semibold">{product.name}</span>
+                  <span className="block text-ink-soft">
+                    {product.color && <span className="capitalize">{product.color} · </span>}
+                    {Number.isFinite(product.price) && product.price >= 0 ? `$${product.price.toFixed(2)}` : "Price unavailable"}
+                  </span>
+                  {(comparison || product.status) && <span className="mt-1 block">{comparison ? availability : product.status}</span>}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function cycleDialogFocus(event) {
+  if (event.key !== "Tab") return;
+  const focusable = event.currentTarget.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), [tabindex="0"]');
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (document.activeElement !== (event.shiftKey ? first : last)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first)?.focus();
+}
+
 export default function ChatWidget() {
+  const { user } = useAuth();
+  const owner = user?._id || null;
   const [isOpen, setIsOpen] = useState(false);
-  const [sessionId, setSessionId] = useState(() => "session_" + Math.random().toString(36).slice(2, 11));
-  const [inputMessage, setInputMessage] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-
-  // Requirement 9: Verified badge is FALSE on initial greetings & only true when backend confirms data
-  const [messages, setMessages] = useState([
-    {
-      id: "welcome",
-      sender: "bot",
-      text: "Hello! I am the Evermore Shopping Assistant. Ask me about real-time stock availability, sizing, colours, or items in our collection.",
-      verified: false,
-      products: [],
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    },
-  ]);
-
-  const messagesEndRef = useRef(null);
+  const [sessionId, setSessionId] = useState(null);
+  const [input, setInput] = useState("");
+  const [pending, setPending] = useState(null);
+  const [failure, setFailure] = useState(null);
+  const [messages, setMessages] = useState(() => [makeMessage("welcome", WELCOME)]);
+  const dialogRef = useRef(null);
+  const triggerRef = useRef(null);
   const inputRef = useRef(null);
+  const logRef = useRef(null);
+  const followLatest = useRef(true);
+  const activeRequest = useRef(null);
+  const ownerRef = useRef(owner);
+  const nextMessageId = useRef(0);
 
-  // Auto-scroll to latest message
   useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [messages, isLoading, isOpen]);
+    if (ownerRef.current === owner) return;
+    ownerRef.current = owner;
+    activeRequest.current = null;
+    followLatest.current = true;
+    setSessionId(null);
+    setInput("");
+    setPending(null);
+    setFailure(null);
+    setMessages([makeMessage("welcome", WELCOME)]);
+  }, [owner]);
 
-  // Focus input on widget open
   useEffect(() => {
-    if (isOpen) {
-      const timer = setTimeout(() => inputRef.current?.focus(), 150);
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    const dialog = dialogRef.current;
+    const trigger = triggerRef.current;
+    dialog.showModal();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    inputRef.current.focus({ preventScroll: true });
 
-  // Handle ESC key to close
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape" && isOpen) {
-        setIsOpen(false);
+    const viewport = window.visualViewport;
+    const fitViewport = () => {
+      if (!viewport || window.matchMedia("(min-width: 640px)").matches || viewport.scale !== 1) {
+        dialog.style.removeProperty("--chat-height");
+        dialog.style.removeProperty("--chat-top");
+        return;
       }
+      dialog.style.setProperty("--chat-height", `${viewport.height}px`);
+      dialog.style.setProperty("--chat-top", `${viewport.offsetTop}px`);
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    fitViewport();
+    viewport?.addEventListener("resize", fitViewport);
+    viewport?.addEventListener("scroll", fitViewport);
+    window.addEventListener("resize", fitViewport);
+    return () => {
+      viewport?.removeEventListener("resize", fitViewport);
+      viewport?.removeEventListener("scroll", fitViewport);
+      window.removeEventListener("resize", fitViewport);
+      dialog.close();
+      document.body.style.overflow = previousOverflow;
+      trigger?.focus({ preventScroll: true });
+    };
   }, [isOpen]);
 
-  const handleSend = async (messageText = null) => {
-    const textToSend = (messageText || inputMessage).trim();
-    if (!textToSend || isLoading) return;
+  useEffect(() => {
+    const log = logRef.current;
+    if (isOpen && followLatest.current && log) log.scrollTop = log.scrollHeight;
+  }, [isOpen, messages, pending, failure]);
 
-    setError(null);
-    setInputMessage("");
+  const close = () => setIsOpen(false);
 
-    const userMessageId = `user-${Date.now()}`;
-    const userMsg = {
-      id: userMessageId,
-      sender: "user",
-      text: textToSend,
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    };
+  const handleSend = async (text, replyId) => {
+    const trimmed = text.trim();
+    if (!trimmed || activeRequest.current) return;
+    const request = Symbol();
+    activeRequest.current = request;
+    followLatest.current = true;
+    const turnId = replyId ?? `reply-${++nextMessageId.current}`;
+    if (!replyId) {
+      setMessages((previous) => [...previous, makeMessage(`user-${turnId}`, trimmed, "user")]);
+    }
+    setFailure(null);
+    setPending("send");
 
-    setMessages((prev) => [...prev, userMsg]);
-    setIsLoading(true);
+    const showReply = (reply) => setMessages((previous) => previous.some((msg) => msg.id === turnId)
+      ? previous.map((msg) => msg.id === turnId ? reply : msg)
+      : [...previous, reply]);
 
     try {
-      const data = await sendChatMessageApi(textToSend, sessionId);
+      const data = await sendChatMessageApi(trimmed, sessionId);
+      if (activeRequest.current !== request) return;
+      if (data?.sessionId) setSessionId(data.sessionId);
+      if (typeof data?.reply !== "string" || !data.reply.trim()) throw new Error("Empty chat reply");
 
-      const botMessageId = `bot-${Date.now()}`;
-      const botMsg = {
-        id: botMessageId,
-        sender: "bot",
-        text: data?.reply || "I received your request, but could not produce a response.",
-        verified: Boolean(data?.verified),
-        requiresAuth: Boolean(data?.requiresAuth),
-        products: Array.isArray(data?.products) ? data.products : [],
-        action: data?.action,
-        route: data?.route,
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-
-      setMessages((prev) => [...prev, botMsg]);
-    } catch (err) {
-      console.error("Chat communication failure:", err);
-      setError("Unable to connect to Evermore Assistant. Please check your connection.");
+      const cards = verifiedCards(data);
+      showReply({
+        ...makeMessage(turnId, data.reply),
+        verified: data.verified,
+        route: data.route,
+        routes: Array.isArray(data.routes) ? data.routes : [],
+        action: data.action,
+        requiresAuth: data.requiresAuth,
+        guidancePath: data.guidancePath,
+        cards,
+        comparison: data.intent === "comparison" && cards.length === 2,
+      });
+      if (TRANSIENT_ACTIONS.has(data.action)) {
+        setFailure({ text: trimmed, replyId: turnId });
+      }
+    } catch (error) {
+      if (activeRequest.current !== request) return;
+      const description = error?.status === 429
+        ? "Too many messages. Wait a moment before retrying."
+        : "We couldn’t get a reply. Try again or contact support.";
+      showReply(makeMessage(turnId, description));
+      setFailure({ text: trimmed, replyId: turnId });
     } finally {
-      setIsLoading(false);
+      if (activeRequest.current === request) {
+        activeRequest.current = null;
+        setPending(null);
+      }
     }
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
+  const handleReset = async () => {
+    if (activeRequest.current) return;
+    inputRef.current?.focus({ preventScroll: true });
+    const request = Symbol();
+    activeRequest.current = request;
+    setPending("reset");
+    setFailure(null);
+    followLatest.current = true;
 
-  const handleReset = () => {
-    const newSessionId = "session_" + Math.random().toString(36).slice(2, 11);
-    setSessionId(newSessionId);
-    setMessages([
-      {
-        id: "welcome",
-        sender: "bot",
-        text: "Conversation refreshed. How may I help you with our collection?",
-        verified: false,
-        products: [],
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-    ]);
-    setError(null);
+    try {
+      const newSessionId = await rotateChatSessionApi(sessionId);
+      if (activeRequest.current !== request) return;
+      if (!newSessionId) throw new Error("Reset returned no chat session");
+      setSessionId(newSessionId);
+      setInput("");
+      setMessages([makeMessage("welcome", "Conversation reset. How can I help?")]);
+    } catch {
+      if (activeRequest.current === request) setFailure({ reset: true });
+    } finally {
+      if (activeRequest.current === request) {
+        activeRequest.current = null;
+        setPending(null);
+      }
+    }
   };
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
-      {/* Expanded Chat Drawer */}
-      {isOpen && (
-        <div
-          role="dialog"
-          aria-label="Evermore AI Assistant"
-          className="mb-3.5 w-[380px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-7rem)] bg-paper rounded-2xl shadow-2xl border border-line flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200"
-        >
-          {/* Header */}
-          <div className="bg-card border-b border-line px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center space-x-2.5">
-              <div className="w-8 h-8 rounded-full bg-moss text-paper flex items-center justify-center font-mono text-xs font-semibold shadow-xs">
-                EA
-              </div>
-              <div>
-                <div className="flex items-center space-x-1.5">
-                  <h3 className="text-sm font-semibold tracking-tight text-ink">EVERMORE ASSISTANT</h3>
-                  <Sparkles className="w-3.5 h-3.5 text-gold" />
-                </div>
-                <div className="flex items-center space-x-1 text-[11px] text-ink-soft">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Real-Time Inventory Verified</span>
-                </div>
-              </div>
-            </div>
+    <div className="fixed bottom-4 right-4 z-50 sm:bottom-6 sm:right-6">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="evermore-chat"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(true)}
+        className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-ink px-4 py-3 text-xs font-medium text-paper shadow-xl hover:bg-ink-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss"
+      >
+        <MessageSquare className="h-4 w-4" aria-hidden="true" />
+        Ask Assistant
+      </button>
 
-            <div className="flex items-center space-x-1">
-              <button
-                type="button"
-                onClick={handleReset}
-                title="Reset conversation"
-                className="p-1.5 rounded-md text-ink-soft hover:text-ink hover:bg-paper transition-colors"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                title="Close assistant"
-                className="p-1.5 rounded-md text-ink-soft hover:text-ink hover:bg-paper transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Prompts Bar */}
-          <div className="bg-paper/80 border-b border-line/50 px-3 py-2 flex items-center space-x-1.5 overflow-x-auto no-scrollbar">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-muted shrink-0">Try:</span>
-            {QUICK_PROMPTS.map((prompt, idx) => (
-              <button
-                key={idx}
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleSend(prompt)}
-                className="shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-card hover:bg-moss-soft text-ink border border-line/60 hover:border-moss transition-all cursor-pointer whitespace-nowrap"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-
-          {/* Messages Container */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-paper/50">
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
-              >
-                <div
-                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-line shadow-xs ${
-                    msg.sender === "user"
-                      ? "bg-ink text-paper rounded-br-xs"
-                      : "bg-card text-ink border border-line rounded-bl-xs"
-                  }`}
-                >
-                  {msg.text}
-
-                  {/* Requirement 8: Multiple product results rendered as readable separate items */}
-                  {msg.products && msg.products.length > 0 && (() => {
-                    const validProducts = msg.products.filter(
-                      (p) => !p.status?.includes(": 0 available")
-                    );
-                    if (validProducts.length === 0) return null;
-                    return (
-                      <div className="mt-3 pt-2.5 border-t border-line/60 space-y-1.5">
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-muted">
-                          Available Items ({validProducts.length}):
-                        </div>
-                        <div className="grid grid-cols-1 gap-1.5">
-                          {validProducts.map((prod, idx) => (
-                            <div
-                              key={idx}
-                              onClick={() => handleSend(`Do you have the ${prod.name} in stock?`)}
-                              className="p-2 rounded-xl bg-paper/90 border border-line/80 flex items-center justify-between hover:border-moss hover:bg-moss-soft/40 transition-all cursor-pointer group text-left"
-                            >
-                              <div className="min-w-0 flex-1 pr-2">
-                                <div className="font-semibold text-xs text-ink truncate group-hover:text-moss">
-                                  {prod.name}
-                                </div>
-                                <div className="text-[11px] text-ink-soft">
-                                  {prod.color} • <span className="font-medium text-moss">{prod.status}</span>
-                                </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <span className="font-mono text-xs font-semibold text-ink">
-                                  ${Number(prod.price).toFixed(2)}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Sign-in prompt for protected actions */}
-                  {msg.requiresAuth && (
-                    <div className="mt-2.5 pt-2 border-t border-line/60">
-                      <Link
-                        to="/sign-in"
-                        onClick={() => setIsOpen(false)}
-                        className="inline-flex items-center space-x-1.5 text-xs font-medium text-wine hover:underline"
-                      >
-                        <LogIn className="w-3.5 h-3.5" />
-                        <span>Sign In to Your Account</span>
-                      </Link>
-                    </div>
-                  )}
-                </div>
-
-                {/* Sub-label with timestamp & verified badge (Requirement 9) */}
-                <div className="flex items-center space-x-1.5 mt-1 px-1">
-                  <span className="text-[10px] text-muted font-mono">{msg.time}</span>
-                  {msg.verified && (
-                    <span className="inline-flex items-center space-x-0.5 text-[10px] font-medium text-moss">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>{msg.action === "IN_STOCK" ? "In Stock" : "Catalogue Verified"}</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-
-            {/* Loading Indicator */}
-            {isLoading && (
-              <div className="flex items-start space-x-2">
-                <div className="bg-card text-ink border border-line rounded-2xl rounded-bl-xs px-3.5 py-2.5 text-xs flex items-center space-x-2 shadow-xs">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-moss" />
-                  <span className="text-ink-soft">Checking live inventory & store data...</span>
-                </div>
-              </div>
-            )}
-
-            {/* Error Notification */}
-            {error && (
-              <div className="flex items-center space-x-2 p-2.5 rounded-lg bg-wine-soft text-wine text-xs border border-wine/30">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span className="flex-1">{error}</span>
-                <button
-                  type="button"
-                  onClick={() => setError(null)}
-                  className="text-wine font-semibold hover:underline text-[11px]"
-                >
-                  Dismiss
+      <dialog
+        ref={dialogRef}
+        id="evermore-chat"
+        aria-labelledby="chat-widget-title"
+        onCancel={(event) => { event.preventDefault(); close(); }}
+        onKeyDown={cycleDialogFocus}
+        className="fixed inset-auto top-[var(--chat-top,0px)] right-0 m-0 h-[var(--chat-height,100dvh)] max-h-none w-full max-w-none overflow-hidden bg-paper p-0 text-ink shadow-2xl backdrop:bg-ink/30 sm:top-auto sm:right-6 sm:bottom-6 sm:h-[min(40rem,calc(100dvh-3rem))] sm:w-[min(28rem,calc(100vw-3rem))] sm:rounded-2xl sm:border sm:border-line"
+      >
+        {isOpen && (
+          <div className="flex h-full min-h-0 min-w-0 flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+            <header className="flex shrink-0 items-center justify-between gap-1 border-b border-line bg-card px-3 py-2">
+              <h2 id="chat-widget-title" className="min-w-0 text-sm font-semibold">Evermore Assistant</h2>
+              <div className="flex shrink-0 gap-1">
+                <Link to="/contact" onClick={close} aria-label="Contact support" title="Contact support" className={CONTROL_CLASS}>
+                  <LifeBuoy className="h-4 w-4" aria-hidden="true" />
+                </Link>
+                <button type="button" onClick={handleReset} disabled={Boolean(pending)} aria-label="Reset conversation" title="Reset conversation" className={CONTROL_CLASS}>
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button type="button" onClick={close} aria-label="Close assistant" title="Close assistant" className={CONTROL_CLASS}>
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-            )}
+            </header>
 
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Input Form */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSend();
-            }}
-            className="p-3 bg-card border-t border-line flex items-center space-x-2"
-          >
-            <input
-              ref={inputRef}
-              type="text"
-              value={inputMessage}
-              onChange={(e) => setInputMessage(e.target.value)}
-              onKeyDown={handleKeyDown}
-              disabled={isLoading}
-              placeholder="Ask about items, sizes, or stock..."
-              className="flex-1 bg-paper border border-line rounded-xl px-3.5 py-2 text-xs sm:text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-1 focus:ring-ink transition-all"
-            />
-            <button
-              type="submit"
-              disabled={isLoading || !inputMessage.trim()}
-              title="Send message"
-              className="p-2 rounded-xl bg-ink text-paper hover:bg-ink-soft disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-xs cursor-pointer"
+            <div
+              ref={logRef}
+              onScroll={(event) => {
+                const log = event.currentTarget;
+                followLatest.current = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+              }}
+              aria-label="Conversation messages"
+              role="log"
+              tabIndex={0}
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-moss [overflow-wrap:anywhere] sm:p-4"
             >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
-        </div>
-      )}
+              {messages.map((msg) => {
+                const badge = getBadgeLabel(msg);
+                const path = msg.requiresAuth ? "/sign-in" : msg.guidancePath;
+                const guidance = Object.hasOwn(GUIDANCE_LABELS, path) ? GUIDANCE_LABELS[path] : null;
+                const isUser = msg.sender === "user";
+                return (
+                  <div key={msg.id} className={`flex min-w-0 flex-col ${isUser ? "items-end" : "items-start"}`}>
+                    <div className={`min-w-0 rounded-2xl px-3 py-2.5 text-sm leading-relaxed ${
+                      isUser ? "max-w-[90%] bg-ink text-paper" : "max-w-full border border-line bg-card"
+                    }`}>
+                      <p className="whitespace-pre-line">{msg.text}</p>
+                      {msg.cards?.length > 0 && <ProductCards cards={msg.cards} comparison={msg.comparison} close={close} />}
+                      {guidance && <Link to={path} onClick={close} className="mt-1 inline-flex min-h-11 items-center font-medium text-wine underline">{guidance}</Link>}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-xs text-ink-soft">
+                      <span>{msg.time}</span>
+                      {badge && <span className="inline-flex items-center gap-1 font-medium text-moss"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{badge}</span>}
+                    </div>
+                  </div>
+                );
+              })}
 
-      {/* Floating Toggle Pill / Trigger Button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        className="group relative flex items-center space-x-2.5 px-4 py-3 rounded-full bg-ink text-paper shadow-xl hover:shadow-2xl hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer border border-line"
-      >
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-        </span>
-        <MessageSquare className="w-4 h-4 text-paper" />
-        <span className="text-xs font-medium tracking-wide font-mono uppercase">
-          {isOpen ? "Close Assistant" : "Ask Assistant"}
-        </span>
-      </button>
+              {messages.length === 1 && (
+                <div aria-label="Suggested topics" className="flex flex-wrap gap-2">
+                  {QUICK_PROMPTS.map(({ label, message }) => (
+                    <button key={label} type="button" disabled={Boolean(pending)} onClick={() => {
+                      inputRef.current?.focus();
+                      handleSend(message);
+                    }} className={`${CONTROL_CLASS} rounded-full border border-line bg-card px-3 text-xs`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {pending && (
+                <div role="status" className="flex items-center gap-2 text-xs text-ink-soft">
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-moss motion-safe:animate-pulse" />
+                  {pending === "reset" ? "Resetting conversation…" : "Assistant is typing…"}
+                </div>
+              )}
+
+              {failure && (
+                <div className="rounded-lg border border-line bg-card px-3 text-sm">
+                  {failure.reset && <p role="alert" className="pt-2">We couldn’t reset the conversation. Your messages are still here.</p>}
+                  <div className="flex flex-wrap gap-x-3">
+                    <button type="button" onClick={() => {
+                      inputRef.current?.focus();
+                      if (failure.reset) handleReset();
+                      else handleSend(failure.text, failure.replyId);
+                    }} className={`${CONTROL_CLASS} px-2 font-semibold text-wine`}>
+                      {failure.reset ? "Retry reset" : "Retry"}
+                    </button>
+                    <Link to="/contact" onClick={close} className={`${CONTROL_CLASS} px-2 underline`}>Contact support</Link>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              if (!input.trim() || activeRequest.current) return;
+              handleSend(input);
+              setInput("");
+            }} className="flex shrink-0 items-center gap-2 border-t border-line bg-card p-3">
+              <input
+                ref={inputRef}
+                type="text"
+                aria-label="Message Evermore Assistant"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Ask about products or store policies"
+                className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 text-base placeholder:text-muted focus-visible:outline-2 focus-visible:outline-moss sm:text-sm"
+              />
+              <button type="submit" disabled={Boolean(pending) || !input.trim()} aria-label="Send message" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-ink text-paper hover:bg-ink-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50">
+                <Send className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }

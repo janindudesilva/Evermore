@@ -36,7 +36,7 @@ export async function fetchJson(endpoint, options = {}) {
   let data;
   try {
     data = await res.json();
-  } catch (err) {
+  } catch {
     throw new Error("Failed to parse JSON response from server.");
   }
 
@@ -45,7 +45,9 @@ export async function fetchJson(endpoint, options = {}) {
     if (res.status === 401) {
       localStorage.removeItem("token");
     }
-    throw new Error(data?.message || `Request failed with status ${res.status}`);
+    throw Object.assign(new Error(data?.message || `Request failed with status ${res.status}`), {
+      status: res.status,
+    });
   }
 
   return data;
@@ -171,7 +173,21 @@ export async function updateInquiryStatusApi(id, status, notes = "") {
 export async function sendChatMessageApi(message, sessionId = null) {
   const response = await fetchJson("/api/chat", {
     method: "POST",
-    body: JSON.stringify({ message, sessionId }),
+    body: JSON.stringify({
+      message,
+      ...(sessionId ? { sessionId } : {}),
+    }),
   });
   return response.data;
+}
+
+/**
+ * Rotate the current chat session on the Express backend.
+ */
+export async function rotateChatSessionApi(sessionId = null) {
+  const response = await fetchJson("/api/chat/rotate", {
+    method: "POST",
+    body: JSON.stringify(sessionId ? { sessionId } : {}),
+  });
+  return response.data?.sessionId || null;
 }

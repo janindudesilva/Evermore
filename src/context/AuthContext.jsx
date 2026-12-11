@@ -67,6 +67,9 @@ export function AuthProvider({ children }) {
   };
 
   const logout = useCallback(() => {
+    fetchJson("/api/auth/logout", { method: "POST", body: JSON.stringify({}) }).catch(() => {
+      window.alert("Signed out on this device. The server could not confirm that the chat session was closed.");
+    });
     localStorage.removeItem("token");
     setToken(null);
     setUser(null);
