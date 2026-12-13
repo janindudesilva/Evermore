@@ -6,6 +6,46 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { CHAT_SESSION_TTL_MS, getChatSessionStore } from "../services/chatSessionStore.js";
 
 const router = Router();
+const LOCAL_ASSISTANT_CHAT_URL = "http://127.0.0.1:3001/chat";
+
+function assistantChatUrl() {
+  return process.env.ASSISTANT_CHAT_URL?.trim() ||
+    (process.env.VERCEL === "1" ? undefined : LOCAL_ASSISTANT_CHAT_URL);
+}
+
+export const chatHealth = [
+  createRateLimiter({ windowMs: 60_000, max: 20 }),
+  async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once("close", cancel);
+    try {
+      const url = new URL(assistantChatUrl());
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+        throw new Error("Invalid assistant URL");
+      }
+      const upstream = await fetch(new URL("/health", url), {
+        headers: { Accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+      });
+      if (!upstream.ok || !upstream.headers.get("content-type")?.includes("application/json")) {
+        await upstream.body?.cancel();
+        throw new Error("Invalid assistant health response");
+      }
+      const data = await upstream.json();
+      if (data?.status !== "ok" || data.service !== "evermore-assistant") {
+        throw new Error("Invalid assistant health response");
+      }
+      return res.json({ status: "ok" });
+    } catch {
+      if (!controller.signal.aborted) return res.status(503).json({ status: "unavailable" });
+    } finally {
+      res.off("close", cancel);
+    }
+  },
+];
 
 const VERIFIED_INVENTORY_ACTIONS = new Set([
   "IN_STOCK", "FOUND", "NO_MATCHES", "SIZE_NOT_OFFERED", "SIZE_UNAVAILABLE",
@@ -259,8 +299,7 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       });
     }
 
-    const assistantUrl = process.env.ASSISTANT_CHAT_URL?.trim() ||
-      (process.env.VERCEL === "1" ? undefined : "http://127.0.0.1:3001/chat");
+    const assistantUrl = assistantChatUrl();
 
     let fastApiData = null;
     let modelCallAllowance;

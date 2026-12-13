@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'vite';
@@ -12,9 +12,12 @@ const tempRoot = resolve('node_modules');
 const profile = await mkdtemp(join(tempRoot, 'chat-widget-chrome-'));
 const requests = [];
 const details = [];
+const healthRequests = [];
+const healthPlan = [];
+const screenshots = process.env.CHAT_WIDGET_SCREENSHOTS;
 const items = [
   { id: 'oxford-shirt', name: 'Oxford Shirt', price: 78, sizes: ['M', 'XL'], stock: { M: 2, XL: 0 },
-    image: '/assets/field-jacket-frames/frame_001.jpg', url: '/product/wrong-slug' },
+    color: 'CREAM', image: 'assets/field-jacket-frames/frame_001.jpg', url: '/product/wrong-slug' },
   { id: 'field-jacket', name: 'Field Jacket', price: 120, sizes: ['M'], stock: { M: 0 },
     image: '/assets/image-not-found.jpg' },
 ];
@@ -46,6 +49,10 @@ function fixture(message, attempt) {
       return { reply: 'You have 30 days to request a return.', route: 'POLICY', verified: true };
     case 'Track my order':
       return { reply: 'Please sign in to view your orders.', route: 'ACCOUNT_ORDER', requiresAuth: true, verified: true };
+    case 'Check the Field Jacket':
+      return attempt === 1
+        ? { reply: 'Assistant fallback response.', route: 'UNCLEAR', intent: 'service_offline', action: 'BACKEND_UNAVAILABLE', verified: false }
+        : { ...product, decisionSource: 'evermore_assistant', reply: 'Here is the Field Jacket.', products: [items[1]] };
     default:
       return { ...product, reply: 'The Oxford Shirt is in stock in M.', action: 'IN_STOCK', products: [items[0]] };
   }
@@ -68,11 +75,19 @@ try {
       configureServer(server) {
         server.middlewares.use(async (request, response, next) => {
           if (!request.url.startsWith('/api/')) return next();
+          if (request.url === '/api/chat/health') {
+            const probe = { closed: false };
+            healthRequests.push(probe);
+            response.on('close', () => { probe.closed = true; });
+            const healthy = await (healthPlan.shift() ?? true);
+            if (!response.destroyed) json(response, healthy ? 200 : 503, { status: healthy ? 'ok' : 'unavailable' });
+            return;
+          }
           if (request.url.startsWith('/api/products/')) {
             const id = request.url.split('/').at(-1);
             details.push(id);
             const item = items.find((product) => product.id === id);
-            return json(response, item ? 200 : 404, { success: Boolean(item), data: item && { ...item, _id: item.id, images: [item.image] } });
+            return json(response, item ? 200 : 404, { success: Boolean(item), data: item && { ...item, _id: item.id, images: [`/${item.image.replace(/^\//, '')}`] } });
           }
           if (!['/api/chat', '/api/chat/rotate'].includes(request.url)) return json(response, 200, { success: true, data: [] });
           const chunks = [];
@@ -85,6 +100,7 @@ try {
             return attempt === 1 ? json(response, 503, { success: false }) : json(response, 200, { success: true, data: { sessionId: 'rotated' } });
           }
           if (body.message === 'Try stock again' && attempt === 1) return json(response, 429, { success: false });
+          if (body.message === 'Check the Oxford Shirt' && attempt === 1) return json(response, 502, { success: false });
           const data = fixture(body.message, attempt);
           return json(response, 200, { success: true, data: { sessionId: body.sessionId || 'original', ...data } });
         });
@@ -159,41 +175,94 @@ try {
     await key('Enter', 'Enter');
   };
   const metrics = (width, height, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height, mobile, deviceScaleFactor: 1 });
+  const healthStatus = (label) => wait(`document.querySelector('dialog header [role="status"]')?.textContent.trim() === ${JSON.stringify(label)}`);
+  const advance = (ms) => evaluate(`window.advanceAvailabilityClock(${ms})`);
+  const shot = async (name) => {
+    if (!screenshots) return;
+    await mkdir(screenshots, { recursive: true });
+    const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+    await writeFile(join(screenshots, `${name}.png`), Buffer.from(data, 'base64'));
+  };
   const assertFits = async () => {
     await wait(`(() => {
       const dialog = document.querySelector('dialog');
       const bounds = dialog.getBoundingClientRect();
       const log = ${log};
+      const header = dialog.querySelector('header');
+      const title = header.querySelector('h2').getBoundingClientRect();
+      const controls = header.lastElementChild.getBoundingClientRect();
+      const input = dialog.querySelector('input').getBoundingClientRect();
       return dialog.open && bounds.width > 0 && bounds.height > 0 &&
-        bounds.right <= innerWidth + 1 && bounds.bottom <= innerHeight + 1 &&
-        dialog.scrollWidth <= dialog.clientWidth && log.scrollWidth <= log.clientWidth;
+        bounds.right <= (visualViewport?.width ?? innerWidth) + (visualViewport?.offsetLeft ?? 0) + 1 &&
+        bounds.bottom <= (visualViewport?.height ?? innerHeight) + (visualViewport?.offsetTop ?? 0) + 1 &&
+        dialog.scrollWidth <= dialog.clientWidth && log.scrollWidth <= log.clientWidth &&
+        title.right <= controls.left && header.scrollWidth <= header.clientWidth &&
+        input.width > 0 && input.bottom <= bounds.bottom;
     })()`);
   };
 
+  const availabilityClock = `(() => {
+    const nativeTimeout = window.setTimeout.bind(window);
+    const nativeClear = window.clearTimeout.bind(window);
+    const realNow = Date.now.bind(Date);
+    const timers = new Map();
+    let offset = 0, id = 0;
+    Date.now = () => realNow() + offset;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (!(ms >= 1900 && ms <= 60000)) return nativeTimeout(fn, ms, ...args);
+      timers.set(--id, { run: () => fn(...args), at: Date.now() + ms });
+      return id;
+    };
+    window.clearTimeout = (key) => key < 0 ? timers.delete(key) : nativeClear(key);
+    window.advanceAvailabilityClock = (ms) => {
+      offset += ms;
+      for (const [key, timer] of Array.from(timers)) {
+        if (timer.at <= Date.now() && timers.delete(key)) timer.run();
+      }
+    };
+  })()`;
   await metrics(320, 570, true);
   await cdp('Runtime.enable');
   const navigation = await cdp('Page.navigate', { url: `${origin}/contact` });
   assert.equal(navigation.errorText, undefined);
   await wait('!!document.querySelector("button[aria-controls=evermore-chat]")');
-  await click('Ask Assistant');
+  await evaluate(availabilityClock);
+  assert.equal(healthRequests.length, 0);
+  assert.equal(await evaluate('Boolean(document.querySelector("button[aria-controls=evermore-chat] [role=img]"))'), false);
+  const firstProbe = Promise.withResolvers();
+  healthPlan.push(firstProbe.promise);
+  await click('Ask Evermore AI');
+  await healthStatus('Connecting...');
   await assertFits();
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("header [role=status] span")).animationName'), 'none');
+  await cdp('Emulation.setEmulatedMedia', { features: [] });
+  await shot('mobile-connecting');
+  await waitFor(() => healthRequests.length === 1, 'initial health request');
+  await advance(61_000);
+  assert.equal(healthRequests.length, 1);
+  firstProbe.resolve(true);
+  await healthStatus('Online');
+  await shot('mobile-online');
   assert.equal(await evaluate('document.activeElement.tagName'), 'INPUT');
   await key('Tab', 'Tab');
   assert.equal(await evaluate('!!document.activeElement.closest("dialog")'), true);
   await key('Escape', 'Escape');
   await wait('!document.querySelector("dialog").open && document.activeElement.getAttribute("aria-controls") === "evermore-chat"');
   await key('Enter', 'Enter');
-  await click('Check stock');
+  await click('Check availability');
   await has('Assistant is typing');
   await has('Catalogue Verified');
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href="/product/oxford-shirt"]').length`), 1);
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 1);
   await wait(`${log}.querySelector('img')?.naturalWidth > 0`);
+  assert.equal(await evaluate(`${log}.innerText.includes('Cream · $78.00')`), true);
   await send('Compare them');
   await has('Compare products');
   await has('In stock in M');
   await has('Out of stock');
   await wait(`!${log}.querySelector('a[href="/product/field-jacket"] img')`);
+  assert.equal(await evaluate(`Boolean(${log}.querySelector('a[href="/product/field-jacket"] [aria-label="Product image unavailable"]'))`), true);
   await assertFits();
   assert.equal(await evaluate(`${log}.scrollHeight > ${log}.clientHeight && ${log}.scrollTop > 0`), true);
   await evaluate(`${log}.scrollTop = 0`);
@@ -203,6 +272,7 @@ try {
   await wait(`getComputedStyle([...${log}.querySelectorAll('ul')].at(-1)).gridTemplateColumns.split(' ').length === 2`);
   await send('And in XL?');
   await has('Inventory is temporarily unavailable.');
+  await healthStatus('Online');
   assert.equal(await replyHasBadge('Inventory is temporarily unavailable.', 'Catalogue Verified'), false);
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 3);
   await click('Retry');
@@ -230,7 +300,7 @@ try {
   await click('Retry reset');
   await has('Conversation reset.');
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 0);
-  await click('Check stock');
+  await click('Check availability');
   await has('Catalogue Verified');
   assert.equal(requests[0].sessionId, undefined);
   assert.ok(requests.slice(1, -1).every((request) => request.sessionId === 'original'));
@@ -238,7 +308,140 @@ try {
   await evaluate(`${log}.querySelector('a[href="/product/oxford-shirt"]').click()`);
   await wait('location.pathname === "/product/oxford-shirt" && !document.querySelector("dialog").open');
   await waitFor(() => details.includes('oxford-shirt'), 'product detail API request');
-  console.log('Chat widget passed in headless Chrome at 320 × 570 and 1366 × 768.');
+
+  const beforeClosePoll = healthRequests.length;
+  await advance(61_000);
+  await delay(80);
+  assert.equal(healthRequests.length, beforeClosePoll);
+  assert.equal(await evaluate('Boolean(document.querySelector("button[aria-controls=evermore-chat] [role=img]"))'), false);
+
+  function runBackoff(outcomes) {
+    const start = healthRequests.length;
+    healthPlan.push(...outcomes);
+    return async () => {
+      await waitFor(() => healthRequests[start]?.closed, 'first probe');
+      await delay(120);
+      await healthStatus('Connecting...');
+      await advance(2_100);
+      await waitFor(() => healthRequests[start + 1]?.closed, 'second probe');
+      await delay(120);
+      await healthStatus('Connecting...');
+      await advance(6_100);
+      await waitFor(() => healthRequests[start + 2]?.closed, 'third probe');
+    };
+  }
+
+  const coldStart = runBackoff([false, false, true]);
+  await click('Ask Evermore AI');
+  await healthStatus('Connecting...');
+  await shot('desktop-connecting');
+  await coldStart();
+  await healthStatus('Online');
+  await shot('desktop-online');
+  await has('Here are the matching products.');
+
+  await evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  const beforeHidden = healthRequests.length;
+  await advance(61_000);
+  await delay(80);
+  assert.equal(healthRequests.length, beforeHidden);
+
+  const outage = runBackoff([false, false, false]);
+  await evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await outage();
+  await healthStatus('Temporarily unavailable');
+  await wait(`document.querySelector('dialog').innerText.includes('Please try again in a moment.')`);
+  assert.equal(await evaluate(`Boolean(document.querySelector('dialog a[href="/contact"]:not([aria-label])'))`), true);
+  await shot('desktop-offline');
+  const probeCount = healthRequests.length;
+  const retryGate = Promise.withResolvers();
+  healthPlan.push(retryGate.promise);
+  await evaluate(`(() => {
+    const retry = [...document.querySelectorAll('dialog button')].find(button => button.textContent.trim() === 'Retry');
+    retry.click(); retry.click();
+  })()`);
+  await waitFor(() => healthRequests.length === probeCount + 1, 'manual retry probe');
+  await advance(61_000);
+  await delay(100);
+  assert.equal(healthRequests.length, probeCount + 1);
+  retryGate.resolve(true);
+  await healthStatus('Online');
+  await wait(`!document.querySelector('dialog').innerText.includes('Please try again in a moment.')`);
+
+  for (const [width, height] of [[320, 570], [375, 667], [390, 844], [768, 1024], [1366, 768], [1920, 1080]]) {
+    await metrics(width, height, width < 640);
+    await assertFits();
+  }
+  await metrics(390, 844, true);
+  await evaluate('document.querySelector("dialog input").focus()');
+  await cdp('Input.insertText', { text: 'Keep this draft' });
+  await metrics(390, 433, true);
+  await assertFits();
+  const browserProbeCount = healthRequests.length;
+  await evaluate(`Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline'));`);
+  await healthStatus('Temporarily unavailable');
+  await assertFits();
+  await advance(61_000);
+  await delay(80);
+  assert.equal(healthRequests.length, browserProbeCount);
+  assert.equal(await evaluate('document.querySelector("dialog input").value'), 'Keep this draft');
+  await metrics(390, 844, true);
+  await shot('mobile-offline');
+  await evaluate(`delete navigator.onLine; window.dispatchEvent(new Event('online'));`);
+  await healthStatus('Online');
+  assert.equal(await evaluate('document.querySelector("dialog input").value'), 'Keep this draft');
+  await evaluate(`(() => {
+    const input = document.querySelector('dialog input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+
+  const staleResult = Promise.withResolvers();
+  const staleIndex = healthRequests.length;
+  healthPlan.push(staleResult.promise);
+  await evaluate(`(() => {
+    const realFetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (!window.staleSignal && String(url).endsWith('/api/chat/health')) {
+        window.staleSignal = options.signal;
+        return realFetch(url, { ...options, signal: undefined });
+      }
+      return realFetch(url, options);
+    };
+  })()`);
+  await advance(61_000);
+  await waitFor(() => healthRequests.length === staleIndex + 1, 'in-flight periodic probe');
+  await send('Check the Field Jacket');
+  await healthStatus('Temporarily unavailable');
+  assert.equal(await evaluate('window.staleSignal.aborted'), true);
+  staleResult.resolve(true);
+  await waitFor(() => healthRequests[staleIndex].closed, 'stale successful probe');
+  await delay(120);
+  await healthStatus('Temporarily unavailable');
+  await has('Here are the matching products.');
+  await evaluate('window.dispatchEvent(new Event("online"))');
+  await waitFor(() => healthRequests[staleIndex + 1]?.closed, 'fresh shallow probe after chat failure');
+  await delay(120);
+  await healthStatus('Temporarily unavailable');
+  await advance(30_100);
+  await healthStatus('Online');
+  await click('Retry');
+  await has('Here is the Field Jacket.');
+  assert.equal(await evaluate(`[...${log}.querySelectorAll('p')].filter(p => p.textContent === 'Check the Field Jacket').length`), 1);
+  await send('Check the Oxford Shirt');
+  await healthStatus('Temporarily unavailable');
+  await advance(30_100);
+  await healthStatus('Online');
+  const beforeIdle = healthRequests.length;
+  await advance(301_000);
+  await delay(120);
+  assert.equal(healthRequests.length, beforeIdle);
+  await key('Tab', 'Tab');
+  await waitFor(() => healthRequests.length === beforeIdle + 1, 'polling to resume on widget interaction');
+  await healthStatus('Online');
+  console.log('Chat widget passed in headless Chrome at 320, 375, 390, 768, 1366, and 1920px. Availability, recovery, and stale-response checks passed.');
 } finally {
   socket?.close();
   if (browser?.pid && browser.exitCode === null) {

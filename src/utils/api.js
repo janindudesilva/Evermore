@@ -1,4 +1,4 @@
-export const BASE_URL = import.meta.env.VITE_API_URL || "";
+export const BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
 /**
  * Centralized fetch helper for the EVERMORE platform.
@@ -28,16 +28,16 @@ export async function fetchJson(endpoint, options = {}) {
 
   const contentType = res.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
-    throw new Error(
+    throw Object.assign(new Error(
       `API service unavailable or returned non-JSON response (${res.status} ${res.statusText}). Please check that the backend server is running.`
-    );
+    ), { status: res.status, invalidResponse: true });
   }
 
   let data;
   try {
     data = await res.json();
   } catch {
-    throw new Error("Failed to parse JSON response from server.");
+    throw Object.assign(new Error("Failed to parse JSON response from server."), { status: res.status, invalidResponse: true });
   }
 
   if (!res.ok || data.success === false) {
@@ -179,6 +179,17 @@ export async function sendChatMessageApi(message, sessionId = null) {
     }),
   });
   return response.data;
+}
+
+export async function getChatHealth(signal) {
+  const response = await fetch(`${BASE_URL}/api/chat/health`, {
+    headers: { Accept: "application/json" },
+    credentials: "omit",
+    cache: "no-store",
+    signal,
+  });
+  return response.ok && response.headers.get("content-type")?.includes("application/json") &&
+    (await response.json())?.status === "ok";
 }
 
 /**

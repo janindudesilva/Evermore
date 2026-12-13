@@ -7,7 +7,7 @@ import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import inquiryRoutes from "./routes/inquiryRoutes.js";
-import chatRoutes from "./routes/chatRoutes.js";
+import chatRoutes, { chatHealth } from "./routes/chatRoutes.js";
 import { notFound, errorHandler } from "./middleware/errorHandler.js";
 import { generalRateLimiter } from "./middleware/rateLimiter.js";
 
@@ -64,6 +64,7 @@ if (!isTestEnv) {
 
 // Global rate limiter for API routes
 app.use("/api", generalRateLimiter);
+app.get("/api/chat/health", chatHealth);
 
 if (isVercel && !isTestEnv) {
   let connection;
