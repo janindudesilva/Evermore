@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import chatRoutes from "../routes/chatRoutes.js";
+import Product from "../models/Product.js";
 
 const ASSISTANT_URL = "http://assistant.test/chat";
 
@@ -431,6 +432,47 @@ test("Chat Routes — stock status alone cannot verify a rejected reply or a car
         assert.deepEqual(json.data.products, []);
         assert.equal(json.data.evidenceRecords[0].type, "route");
       }
+    }
+  );
+});
+
+test("Chat Routes — a negative catalogue badge requires evidence from the actual no-match lookup", async () => {
+  await withChatServer(
+    async (_url, options) => {
+      const reportedComplete = JSON.parse(options.body).message.includes("trousers");
+      const proof = reportedComplete ? verifiedInventory("search_products") : verifiedInventory("unrelated-jacket");
+      if (reportedComplete) proof.evidenceRecords[0].type = "catalogue";
+      return Response.json({ ...proof, products: [], reply: "No items match that category.",
+        toolCalls: [{ name: "search_products", status: "NO_MATCHES" }] });
+    },
+    async ({ postChat }) => {
+      const unconfirmed = await postChat({ message: "Do you have dresses?" });
+      assert.equal(unconfirmed.json.data.verified, false);
+      assert.equal(unconfirmed.json.data.action, "UNCONFIRMED");
+      assert.doesNotMatch(unconfirmed.json.data.reply, /no items match/i);
+      const confirmed = await postChat({ message: "Do you have trousers?" });
+      assert.equal(confirmed.json.data.verified, true);
+      assert.equal(confirmed.json.data.action, "NO_MATCHES");
+      assert.deepEqual(confirmed.json.data.products, []);
+    }
+  );
+});
+
+test("the catalogue accepts a blouse independently of its merchandising category", () => {
+  const blouse = new Product({ name: "Marisol Blouse", price: 85, category: "New Arrivals", type: "blouse" });
+  assert.equal(blouse.validateSync(), undefined);
+});
+
+test("Chat Routes — low-confidence catalogue queries keep the assistant's clarification", async () => {
+  await withChatServer(
+    () => Response.json({ route: "PRODUCT", verified: false, clarification: true, products: [],
+      reply: "Which Evermore product or garment type would you like me to check?",
+      toolCalls: [{ name: "search_products", status: "NO_MATCHES" }] }),
+    async ({ postChat }) => {
+      const { json } = await postChat({ message: "Do you have blxzz?" });
+      assert.equal(json.data.action, "CLARIFICATION_NEEDED");
+      assert.match(json.data.reply, /which evermore product/i);
+      assert.equal(json.data.verified, false);
     }
   );
 });

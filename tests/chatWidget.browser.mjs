@@ -41,12 +41,20 @@ function fixture(message, attempt) {
       return { ...product, reply: 'Here is the comparison.', intent: 'comparison', products: items };
     case 'And in XL?':
       return attempt === 1
-        ? { ...product, reply: 'Inventory is temporarily unavailable.', action: 'STOCK_UNCONFIRMED', verified: false, products: items }
+        ? { ...product, reply: 'Inventory is temporarily unavailable.', action: 'BACKEND_UNAVAILABLE', verified: false, products: items }
         : { ...product, reply: 'The Oxford Shirt is out of stock in XL.', action: 'OUT_OF_STOCK' };
     case 'Good':
       return { reply: 'You’re welcome!', route: 'CONVERSATION', products: items, verified: false };
     case 'What is your return policy?':
       return { reply: 'You have 30 days to request a return.', route: 'POLICY', verified: true };
+    case 'What is your name?':
+      return { reply: 'I am the Evermore Shopping Assistant.', route: 'CONVERSATION', verified: false };
+    case 'Check the product without a recorded quantity':
+      return { ...product, reply: 'The quantity has not been recorded.', action: 'STOCK_UNCONFIRMED', verified: false };
+    case 'Do you sell this unclear product?':
+      return { ...product, reply: 'Which Evermore product would you like me to check?', action: 'CLARIFICATION_NEEDED', verified: false };
+    case 'Do you ship to the moon?':
+      return { route: 'POLICY', reply: 'I don’t have confirmed shipping information for that destination.', verified: false };
     case 'Track my order':
       return { reply: 'Please sign in to view your orders.', route: 'ACCOUNT_ORDER', requiresAuth: true, verified: true };
     case 'Check the Field Jacket':
@@ -284,6 +292,19 @@ try {
   await has('You’re welcome!');
   assert.equal(await replyHasBadge('You’re welcome!', 'Catalogue Verified'), false);
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 3);
+  await send('What is your name?');
+  await has('I am the Evermore AI Assistant.');
+  assert.equal(await evaluate(`${log}.innerText.includes('Evermore Shopping Assistant')`), false);
+  for (const [question, reply] of [
+    ['Check the product without a recorded quantity', 'The quantity has not been recorded.'],
+    ['Do you sell this unclear product?', 'Which Evermore product would you like me to check?'],
+    ['Do you ship to the moon?', 'I don’t have confirmed shipping information for that destination.'],
+  ]) {
+    await send(question);
+    await has(reply);
+    await healthStatus('Online');
+    assert.equal(await evaluate(`[...document.querySelectorAll('dialog button')].some(button => button.textContent.trim() === 'Retry')`), false);
+  }
   await send('What is your return policy?');
   await has('Store Information');
   await send('Track my order');

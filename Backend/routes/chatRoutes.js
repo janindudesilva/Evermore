@@ -397,9 +397,14 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
         route === "PRODUCT" && result.comparison === true && result.verified === true && products.length === 2 &&
         products.every((product) => inventoryIds.has(product?.id));
       const modelUnavailable = ["RATE_LIMITED", "UNAVAILABLE"].includes(result.usage?.modelStatus);
-      const toolAction = isVerifiedComparison ? "FOUND" : lastCall?.status ||
-        (modelUnavailable ? "BACKEND_UNAVAILABLE" : "UNKNOWN");
-      const isVerifiedInventory = route === "PRODUCT" && inventoryIds.size > 0 &&
+      const needsCatalogueClarification = route === "PRODUCT" && result.clarification === true &&
+        result.verified === false && products.length === 0 && lastCall?.status === "NO_MATCHES";
+      const toolAction = needsCatalogueClarification ? "CLARIFICATION_NEEDED" :
+        isVerifiedComparison ? "FOUND" : lastCall?.status || (modelUnavailable ? "BACKEND_UNAVAILABLE" : "UNKNOWN");
+      const confirmedAbsence = !["NO_MATCHES", "PRODUCT_NOT_FOUND"].includes(toolAction) || (
+        products.length === 0 && evidenceRecords.some((record) => record.type === "catalogue" &&
+          record.referenceId === (toolAction === "NO_MATCHES" ? "search_products" : "check_variant_stock")));
+      const isVerifiedInventory = route === "PRODUCT" && inventoryIds.size > 0 && confirmedAbsence &&
         VERIFIED_INVENTORY_ACTIONS.has(toolAction) && products.every((product) => inventoryIds.has(product?.id));
       const isVerifiedStoreInfo = route !== "PRODUCT" && route !== "ACCOUNT_ORDER" &&
         [route, ...routes].some((item) => item === "POLICY" || item === "CONTACT") &&
@@ -414,6 +419,7 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
         "SIZE_UNAVAILABLE",
         "COLOR_UNAVAILABLE",
         "BACKEND_UNAVAILABLE",
+        "CATALOGUE_UNCONFIRMED",
         "STOCK_UNCONFIRMED",
         "PRODUCT_NOT_FOUND",
       ]);

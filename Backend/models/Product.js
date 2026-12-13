@@ -16,7 +16,7 @@ const productSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ["tee", "shirt", "jacket", "trousers", "dress", "skirt"],
+        values: ["tee", "shirt", "blouse", "jacket", "trousers", "dress", "skirt"],
         message: "{VALUE} is not a valid product type",
       },
       required: [true, "Product type is required"],

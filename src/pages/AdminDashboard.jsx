@@ -544,7 +544,7 @@ export default function AdminDashboard() {
                   onChange={(e) => setForm({ ...form, type: e.target.value })}
                   className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-xs"
                 >
-                  {["tee", "shirt", "jacket", "trousers", "dress", "skirt"].map((t) => (
+                  {["tee", "shirt", "blouse", "jacket", "trousers", "dress", "skirt"].map((t) => (
                     <option key={t}>{t}</option>
                   ))}
                 </select>

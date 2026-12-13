@@ -32,7 +32,7 @@ const PRODUCT_BADGES = {
   PRODUCT_NOT_FOUND: "Catalogue Verified",
 };
 
-const TRANSIENT_ACTIONS = new Set(["BACKEND_UNAVAILABLE", "STOCK_UNCONFIRMED"]);
+const UNVERIFIED_ACTIONS = new Set(["BACKEND_UNAVAILABLE", "CATALOGUE_UNCONFIRMED", "STOCK_UNCONFIRMED"]);
 const CARD_ACTIONS = new Set(["FOUND", "IN_STOCK", "MULTIPLE_MATCHES"]);
 const CONTROL_CLASS = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-moss-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50";
 const WELCOME = "Hi! I'm the Evermore AI Assistant. I can help you explore our collection, check availability, find the right size, and understand our store policies. What can I help you with today?";
@@ -48,7 +48,7 @@ function makeMessage(id, text, sender = "bot") {
 }
 
 function getBadgeLabel(msg) {
-  if (!msg.verified || TRANSIENT_ACTIONS.has(msg.action) || msg.requiresAuth ||
+  if (!msg.verified || UNVERIFIED_ACTIONS.has(msg.action) || msg.requiresAuth ||
       msg.route === "ACCOUNT_ORDER" || msg.routes?.includes("ACCOUNT_ORDER")) return null;
   if (msg.route === "PRODUCT") return Object.hasOwn(PRODUCT_BADGES, msg.action) ? PRODUCT_BADGES[msg.action] : null;
   return [msg.route, ...(msg.routes || [])].some((route) => route === "POLICY" || route === "CONTACT")
@@ -234,13 +234,13 @@ export default function ChatWidget() {
         setFailure({ text: trimmed, replyId: turnId, connection: true });
         return;
       }
-      if (data.decisionSource === "evermore_assistant" && !TRANSIENT_ACTIONS.has(data.action)) {
+      if (data.decisionSource === "evermore_assistant") {
         availability.chatSucceeded();
       }
 
       const cards = verifiedCards(data);
       showReply({
-        ...makeMessage(turnId, data.reply),
+        ...makeMessage(turnId, data.reply.replace(/\bEvermore (?:Shopping )?Assistant\b/gi, "Evermore AI Assistant")),
         verified: data.verified,
         route: data.route,
         routes: Array.isArray(data.routes) ? data.routes : [],
@@ -250,7 +250,7 @@ export default function ChatWidget() {
         cards,
         comparison: data.intent === "comparison" && cards.length === 2,
       });
-      if (TRANSIENT_ACTIONS.has(data.action)) {
+      if (data.action === "BACKEND_UNAVAILABLE") {
         setFailure({ text: trimmed, replyId: turnId });
       }
     } catch (error) {
@@ -265,7 +265,7 @@ export default function ChatWidget() {
         ? "Too many messages. Wait a moment before retrying."
         : "We couldn’t get a reply. Try again or contact support.";
       showReply(makeMessage(turnId, description));
-      setFailure({ text: trimmed, replyId: turnId });
+      if (error?.status === 429) setFailure({ text: trimmed, replyId: turnId });
     } finally {
       if (activeRequest.current === request) {
         activeRequest.current = null;
