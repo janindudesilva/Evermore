@@ -259,7 +259,8 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       });
     }
 
-    const assistantUrl = process.env.ASSISTANT_CHAT_URL || "http://127.0.0.1:3001/chat";
+    const assistantUrl = process.env.ASSISTANT_CHAT_URL?.trim() ||
+      (process.env.VERCEL === "1" ? undefined : "http://127.0.0.1:3001/chat");
 
     let fastApiData = null;
     let modelCallAllowance;
@@ -276,6 +277,7 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       }
     }
     try {
+      if (!assistantUrl) throw new Error("ASSISTANT_CHAT_URL is required on Vercel");
       const resp = await fetch(assistantUrl, {
         method: "POST",
         headers: {

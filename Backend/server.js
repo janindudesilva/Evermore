@@ -14,6 +14,7 @@ import { generalRateLimiter } from "./middleware/rateLimiter.js";
 dotenv.config();
 
 const app = express();
+const isVercel = process.env.VERCEL === "1";
 
 // Match the number of trusted reverse proxy hops in front of Express.
 const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
@@ -32,6 +33,12 @@ app.use((req, res, next) => {
 const allowedOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim())
   : ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"];
+
+if (isVercel) {
+  for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]) {
+    if (host) allowedOrigins.push(`https://${host}`);
+  }
+}
 
 app.use(
   cors({
@@ -57,6 +64,22 @@ if (!isTestEnv) {
 
 // Global rate limiter for API routes
 app.use("/api", generalRateLimiter);
+
+if (isVercel && !isTestEnv) {
+  let connection;
+  app.use("/api", async (_req, res, next) => {
+    connection ??= connectDB(undefined, { exitOnError: false }).catch((error) => {
+      connection = undefined;
+      throw error;
+    });
+    try {
+      await connection;
+      next();
+    } catch {
+      res.status(503).json({ status: "degraded", message: "Database unavailable." });
+    }
+  });
+}
 
 // Root API status endpoint
 app.get("/", (req, res) => {
@@ -101,7 +124,7 @@ const PORT = process.env.PORT || 5000;
 // Export app for integration tests
 export default app;
 
-if (!isTestEnv) {
+if (!isTestEnv && !isVercel) {
   connectDB()
     .then(() => {
       app.listen(PORT, () => console.log(`EVERMORE API running on port ${PORT}`));
