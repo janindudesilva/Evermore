@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, ShieldCheck, RefreshCcw, Truck, AlertCircle, Package } from "lucide-react";
 import ProductCard from "../components/ProductCard";
 import CategoryPills from "../components/CategoryPills";
-import JacketVideoScrubber from "../components/JacketVideoScrubber";
+import CrestPoloPreview from "../components/CrestPoloPreview";
 import { getProductsApi } from "../utils/api";
 
 const categories = ["All", "New Arrivals", "Outerwear", "Essentials", "Featured"];
@@ -11,7 +11,6 @@ const categories = ["All", "New Arrivals", "Outerwear", "Essentials", "Featured"
 export default function Home() {
   const [active, setActive] = useState("All");
   const [products, setProducts] = useState([]);
-  const [allProducts, setAllProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -21,9 +20,6 @@ export default function Home() {
       setError(null);
       const data = await getProductsApi(cat);
       setProducts(data);
-      if (cat === "All") {
-        setAllProducts(data);
-      }
     } catch (err) {
       console.error("Home fetch error:", err);
       setError(err.message || "Could not load products.");
@@ -35,14 +31,6 @@ export default function Home() {
   useEffect(() => {
     fetchProducts(active);
   }, [active]);
-
-  const featuredProduct = allProducts[0] || products[0] || {
-    _id: "evermore-field-jacket",
-    name: "Field Jacket",
-    price: 128,
-    type: "jacket",
-    color: "#2C3B2D",
-  };
 
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
@@ -83,7 +71,7 @@ export default function Home() {
         {/* Interactive 3D Product Scrubber */}
         <div className="lg:col-span-5 w-full flex items-center justify-center">
           <div className="relative mt-2 lg:mt-0 w-full max-w-md sm:max-w-lg lg:max-w-none mx-auto">
-            <JacketVideoScrubber product={featuredProduct} />
+            <CrestPoloPreview />
           </div>
         </div>
       </section>

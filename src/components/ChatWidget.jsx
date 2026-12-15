@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useMatch } from "react-router-dom";
 import { CheckCircle2, Image, LifeBuoy, MessageSquare, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import ChatCartAction from "./ChatCartAction";
 import { useChatAvailability } from "../hooks/useChatAvailability";
 import { rotateChatSessionApi, sendChatMessageApi } from "../utils/api";
+import { resolveProductImage } from "../utils/productImages";
 
 const QUICK_PROMPTS = [
-  { label: "Check availability", message: "What items do you have in stock?" },
-  { label: "Find my size", message: "What items do you have in stock, and which sizes are available?" },
-  { label: "Explore the collection", message: "What clothing do you have in your collection?" },
-  { label: "Shipping & returns", message: "How long does delivery take? What is your return policy?" },
+  "Show me T-shirts",
+  "Can I exchange a size?",
+  "How long does delivery take?",
 ];
 
 const GUIDANCE_LABELS = {
@@ -34,8 +35,14 @@ const PRODUCT_BADGES = {
 
 const UNVERIFIED_ACTIONS = new Set(["BACKEND_UNAVAILABLE", "CATALOGUE_UNCONFIRMED", "STOCK_UNCONFIRMED"]);
 const CARD_ACTIONS = new Set(["FOUND", "IN_STOCK", "MULTIPLE_MATCHES"]);
+const PRODUCT_STATES = new Set(["MATCHES", "EMPTY", "VARIANT_UNAVAILABLE"]);
+const CHAT_RESULT_LABELS = {
+  PARTIAL: "Catalogue check incomplete",
+  INVENTORY_UNAVAILABLE: "Inventory unavailable",
+  CLARIFICATION: "More details needed",
+};
 const CONTROL_CLASS = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-moss-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50";
-const WELCOME = "Hi! I'm the Evermore AI Assistant. I can help you explore our collection, check availability, find the right size, and understand our store policies. What can I help you with today?";
+const WELCOME = "Hi! I can help you find an item, check your size, or answer questions about delivery and returns.";
 const STATUS = {
   online: { label: "Online", dot: "bg-[#16865c]" },
   connecting: { label: "Connecting...", dot: "bg-[#b88626] motion-safe:animate-pulse" },
@@ -50,17 +57,30 @@ function makeMessage(id, text, sender = "bot") {
 function getBadgeLabel(msg) {
   if (!msg.verified || UNVERIFIED_ACTIONS.has(msg.action) || msg.requiresAuth ||
       msg.route === "ACCOUNT_ORDER" || msg.routes?.includes("ACCOUNT_ORDER")) return null;
-  if (msg.route === "PRODUCT") return Object.hasOwn(PRODUCT_BADGES, msg.action) ? PRODUCT_BADGES[msg.action] : null;
+  if (msg.presentation && (msg.presentation.version !== 2 ||
+      (msg.route === "PRODUCT" ? !PRODUCT_STATES.has(msg.presentation.state) ||
+        (msg.presentation.state === "MATCHES" && !msg.cards?.length) : msg.presentation.state !== "POLICY"))) return null;
+  if (msg.route === "PRODUCT") return hasShoppingVerification(msg) && Object.hasOwn(PRODUCT_BADGES, msg.action) ? PRODUCT_BADGES[msg.action] : null;
   return [msg.route, ...(msg.routes || [])].some((route) => route === "POLICY" || route === "CONTACT")
     ? "Store Information" : null;
 }
 
+function hasShoppingVerification(data) {
+  const check = data?.verification;
+  return check?.version === 1 && check.eligible === true && check.catalogueFactsVerified === true &&
+    check.hardConstraints === "PASS" && check.operationComplete === true && check.evidenceAvailable === true;
+}
+
 function verifiedCards(data) {
-  if (!data?.verified || data.route !== "PRODUCT" || !CARD_ACTIONS.has(data.action) || !Array.isArray(data.products)) return [];
+  if (!data?.verified || !hasShoppingVerification(data) || data.route !== "PRODUCT" ||
+      !CARD_ACTIONS.has(data.action) || !Array.isArray(data.products)) return [];
+  if (data.presentation && (data.presentation.version !== 2 || data.presentation.state !== "MATCHES")) return [];
   const seen = new Set();
   return data.products.filter((product) => {
     if (typeof product?.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(product.id) ||
         typeof product.name !== "string" || !product.name.trim() || seen.has(product.id)) return false;
+    if (data.presentation && (product.url !== `/product/${product.id}` ||
+        (product.price != null && (!Number.isFinite(product.price) || product.price < 0)))) return false;
     seen.add(product.id);
     return true;
   });
@@ -69,7 +89,7 @@ function verifiedCards(data) {
 function thumbnailUrl(source) {
   if (typeof source !== "string" || !source.trim() || source.trimStart().startsWith("//") || /[\\\u0000-\u001f]/.test(source)) return null;
   try {
-    const url = new URL(source, `${window.location.origin}/`);
+    const url = new URL(resolveProductImage(source), `${window.location.origin}/`);
     return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
   } catch {
     return null;
@@ -86,7 +106,7 @@ function ProductThumbnail({ source }) {
   return <span role="img" aria-label="Product image unavailable" className={`${imageClass} grid place-items-center border border-line/55 text-muted`}><Image className="h-4 w-4" aria-hidden="true" /></span>;
 }
 
-function ProductCards({ cards, comparison, close }) {
+function ProductCards({ cards, comparison, close, cartActions }) {
   return (
     <div className="mt-3 border-t border-line pt-3">
       <h4 className="mb-2 text-xs font-semibold">{comparison ? "Compare products" : "Matching products"}</h4>
@@ -96,12 +116,13 @@ function ProductCards({ cards, comparison, close }) {
           const availableSizes = sizes.filter((size) => Number.isInteger(product.stock?.[size]) && product.stock[size] > 0);
           const availability = availableSizes.length ? `In stock in ${availableSizes.join(", ")}`
             : sizes.length && sizes.every((size) => product.stock?.[size] === 0) ? "Out of stock" : "Availability unconfirmed";
+          const canAdd = cartActions && availableSizes.length > 0;
           return (
-            <li key={product.id} className="min-w-0">
+            <li key={product.id} className={canAdd ? "min-w-0 rounded-xl border border-line bg-paper" : "min-w-0"}>
               <Link
                 to={`/product/${product.id}`}
                 onClick={close}
-                className="flex h-full min-w-0 gap-2.5 rounded-xl border border-line bg-paper p-2.5 hover:border-moss hover:bg-moss-soft/40 focus-visible:outline-2 focus-visible:outline-moss motion-safe:transition-colors"
+                className={`flex min-w-0 gap-2.5 rounded-xl bg-paper p-2.5 hover:bg-moss-soft/40 focus-visible:outline-2 focus-visible:outline-moss motion-safe:transition-colors ${canAdd ? "" : "h-full border border-line hover:border-moss"}`}
               >
                 <ProductThumbnail source={product.image} />
                 <span className="min-w-0 text-xs">
@@ -113,6 +134,7 @@ function ProductCards({ cards, comparison, close }) {
                   {(comparison || product.status || availableSizes.length > 0) && <span className="mt-1 block text-moss">{comparison ? availability : product.status || availability}</span>}
                 </span>
               </Link>
+              {canAdd && <ChatCartAction productId={product.id} closeChat={close} />}
             </li>
           );
         })}
@@ -123,7 +145,7 @@ function ProductCards({ cards, comparison, close }) {
 
 function cycleDialogFocus(event) {
   if (event.key !== "Tab") return;
-  const focusable = event.currentTarget.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), [tabindex="0"]');
+  const focusable = event.currentTarget.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]');
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
   if (document.activeElement !== (event.shiftKey ? first : last)) return;
@@ -131,10 +153,11 @@ function cycleDialogFocus(event) {
   (event.shiftKey ? last : first)?.focus();
 }
 
-export default function ChatWidget() {
+export default function ChatWidget({ opener, onOpen, onClose }) {
   const { user } = useAuth();
+  const productId = useMatch("/product/:id")?.params.id;
   const owner = user?._id || null;
-  const [isOpen, setIsOpen] = useState(false);
+  const isOpen = Boolean(opener);
   const availability = useChatAvailability(isOpen);
   const status = STATUS[availability.status];
   const isOffline = availability.status === "offline";
@@ -144,6 +167,7 @@ export default function ChatWidget() {
   const [failure, setFailure] = useState(null);
   const [messages, setMessages] = useState(() => [makeMessage("welcome", WELCOME)]);
   const dialogRef = useRef(null);
+  const launcherRef = useRef(null);
   const triggerRef = useRef(null);
   const inputRef = useRef(null);
   const logRef = useRef(null);
@@ -151,6 +175,44 @@ export default function ChatWidget() {
   const activeRequest = useRef(null);
   const ownerRef = useRef(owner);
   const nextMessageId = useRef(0);
+
+  useEffect(() => {
+    if (!productId || isOpen) return;
+    const launcher = launcherRef.current;
+    const button = triggerRef.current;
+    const main = document.querySelector("main");
+    if (!main) return;
+    let frame;
+    const reposition = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const anchor = launcher.getBoundingClientRect();
+        const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+        const gap = 8;
+        const controls = Array.from(main.querySelectorAll("button, a[href], input, select"), (control) => control.getBoundingClientRect())
+          .filter((rect) => rect.width && rect.height && rect.left < anchor.right + gap && rect.right > anchor.left - gap)
+          .sort((a, b) => b.bottom - a.bottom);
+        let bottom = anchor.bottom;
+        for (const rect of controls) {
+          if (bottom > rect.top - gap && bottom - anchor.height < rect.bottom + gap) bottom = rect.top - gap;
+        }
+        button.style.translate = bottom - anchor.height >= headerBottom + gap ? `0 ${bottom - anchor.bottom}px` : "";
+      });
+    };
+    const observer = new ResizeObserver(reposition);
+    observer.observe(main);
+    observer.observe(launcher);
+    window.addEventListener("scroll", reposition, { passive: true });
+    window.addEventListener("resize", reposition);
+    reposition();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", reposition);
+      window.removeEventListener("resize", reposition);
+      button.style.translate = "";
+    };
+  }, [productId, isOpen]);
 
   useEffect(() => {
     if (ownerRef.current === owner) return;
@@ -165,7 +227,7 @@ export default function ChatWidget() {
   }, [owner]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!opener) return;
     const dialog = dialogRef.current;
     const trigger = triggerRef.current;
     dialog.showModal();
@@ -197,16 +259,16 @@ export default function ChatWidget() {
       window.removeEventListener("resize", fitViewport);
       dialog.close();
       document.body.style.overflow = previousOverflow;
-      trigger?.focus({ preventScroll: true });
+      (opener.isConnected ? opener : trigger)?.focus({ preventScroll: true });
     };
-  }, [isOpen]);
+  }, [opener]);
 
   useEffect(() => {
     const log = logRef.current;
     if (isOpen && followLatest.current && log) log.scrollTop = log.scrollHeight;
   }, [isOpen, messages, pending, failure, isOffline]);
 
-  const close = () => setIsOpen(false);
+  const close = onClose;
 
   const handleSend = async (text, replyId) => {
     const trimmed = text.trim();
@@ -229,7 +291,8 @@ export default function ChatWidget() {
       const data = await sendChatMessageApi(trimmed, sessionId);
       if (activeRequest.current !== request) return;
       if (data?.sessionId) setSessionId(data.sessionId);
-      if (data?.intent === "service_offline" || typeof data?.reply !== "string" || !data.reply.trim()) {
+      if (data?.intent === "service_offline" || (data?.presentation?.version === 2 && data.presentation.state === "ASSISTANT_UNAVAILABLE") ||
+          typeof data?.reply !== "string" || !data.reply.trim()) {
         availability.chatFailed();
         setFailure({ text: trimmed, replyId: turnId, connection: true });
         return;
@@ -242,15 +305,19 @@ export default function ChatWidget() {
       showReply({
         ...makeMessage(turnId, data.reply.replace(/\bEvermore (?:Shopping )?Assistant\b/gi, "Evermore AI Assistant")),
         verified: data.verified,
+        verification: data.verification,
+        presentation: data.presentation,
         route: data.route,
         routes: Array.isArray(data.routes) ? data.routes : [],
         action: data.action,
+        intent: data.intent,
         requiresAuth: data.requiresAuth,
         guidancePath: data.guidancePath,
         cards,
-        comparison: data.intent === "comparison" && cards.length === 2,
+        comparison: data.intent === "comparison" && cards.length > 0,
       });
-      if (data.action === "BACKEND_UNAVAILABLE") {
+      if (data.presentation?.version === 2 ? data.presentation.retryable === true &&
+        ["PARTIAL", "INVENTORY_UNAVAILABLE"].includes(data.presentation.state) : data.action === "BACKEND_UNAVAILABLE") {
         setFailure({ text: trimmed, replyId: turnId });
       }
     } catch (error) {
@@ -301,15 +368,15 @@ export default function ChatWidget() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 sm:bottom-6 sm:right-6">
+    <div ref={launcherRef} className="fixed z-50 [bottom:max(1rem,env(safe-area-inset-bottom))] [right:max(1rem,env(safe-area-inset-right))] sm:[bottom:max(1.5rem,env(safe-area-inset-bottom))] sm:[right:max(1.5rem,env(safe-area-inset-right))]">
       <button
         ref={triggerRef}
         type="button"
         aria-haspopup="dialog"
         aria-controls="evermore-chat"
         aria-expanded={isOpen}
-        onClick={() => setIsOpen(true)}
-        className="flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full border border-line/60 bg-ink px-4 py-2.5 text-xs font-semibold text-paper shadow-lg hover:bg-ink-soft hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss motion-safe:transition-colors"
+        onClick={(event) => onOpen(event.currentTarget)}
+        className="flex min-h-12 items-center gap-2.5 whitespace-nowrap rounded-full border border-moss bg-moss px-4 py-2.5 font-display text-sm font-semibold text-paper shadow-lg hover:bg-ink hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss motion-safe:transition-colors sm:px-5"
       >
         <MessageSquare className="h-4 w-4" aria-hidden="true" />
         Ask Evermore AI
@@ -331,7 +398,7 @@ export default function ChatWidget() {
           <div className="flex h-full min-h-0 min-w-0 flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
             <header className="flex shrink-0 items-center justify-between gap-1 border-b border-line bg-card px-3 py-2 sm:px-4">
               <div className="min-w-0">
-                <h2 id="chat-widget-title" className="flex items-center gap-1.5 text-sm leading-tight font-semibold sm:text-base">
+                <h2 id="chat-widget-title" className="flex items-center gap-1.5 font-display text-sm leading-tight font-semibold sm:text-base">
                   <span>Evermore AI Assistant</span>
                   <Sparkles className="h-3.5 w-3.5 shrink-0 text-gold" aria-hidden="true" />
                 </h2>
@@ -369,33 +436,39 @@ export default function ChatWidget() {
               {messages.map((msg) => {
                 const badge = getBadgeLabel(msg);
                 const path = msg.requiresAuth ? "/sign-in" : msg.guidancePath;
-                const guidance = Object.hasOwn(GUIDANCE_LABELS, path) ? GUIDANCE_LABELS[path] : null;
+                const guidance = path === "/account" && msg.route === "ACCOUNT_ORDER" && msg.intent === "order_tracking"
+                  ? "View order history" : Object.hasOwn(GUIDANCE_LABELS, path) ? GUIDANCE_LABELS[path] : null;
                 const isUser = msg.sender === "user";
                 return (
                   <div key={msg.id} className={`flex min-w-0 flex-col ${isUser ? "items-end" : "items-start"}`}>
                     <div className={`min-w-0 rounded-2xl px-3 py-2.5 text-sm leading-relaxed ${
-                      isUser ? "max-w-[90%] bg-ink text-paper" : "max-w-full border border-line bg-card"
+                      isUser ? "max-w-[90%] bg-moss text-paper" : "max-w-full border border-line bg-card"
                     }`}>
                       <p className="whitespace-pre-line">{msg.text}</p>
-                      {msg.cards?.length > 0 && <ProductCards cards={msg.cards} comparison={msg.comparison} close={close} />}
+                      {msg.cards?.length > 0 && <ProductCards key={owner ?? "guest"} cards={msg.cards} comparison={msg.comparison} close={close}
+                        cartActions={msg.presentation?.version === 2 && pending !== "reset"} />}
                       {guidance && <Link to={path} onClick={close} className="mt-1 inline-flex min-h-11 items-center font-medium text-wine underline">{guidance}</Link>}
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-xs text-ink-soft">
                       <span>{msg.time}</span>
                       {badge && <span className="inline-flex items-center gap-1 font-medium text-moss"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{badge}</span>}
+                      {msg.route === "PRODUCT" && msg.presentation?.version === 2 && msg.presentation.policyVerified === true &&
+                        <span className="inline-flex items-center gap-1 font-medium text-moss"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Store Information</span>}
+                      {msg.presentation?.version === 2 && Object.hasOwn(CHAT_RESULT_LABELS, msg.presentation.state) &&
+                        <span>{CHAT_RESULT_LABELS[msg.presentation.state]}</span>}
                     </div>
                   </div>
                 );
               })}
 
               {messages.length === 1 && (
-                <div aria-label="Suggested topics" className="flex flex-wrap gap-2">
-                  {QUICK_PROMPTS.map(({ label, message }) => (
-                    <button key={label} type="button" disabled={Boolean(pending) || isOffline} onClick={() => {
+                <div role="group" aria-label="Suggested topics" className="flex flex-wrap gap-2">
+                  {QUICK_PROMPTS.map((message) => (
+                    <button key={message} type="button" disabled={Boolean(pending) || isOffline} onClick={() => {
                       inputRef.current?.focus();
                       handleSend(message);
-                    }} className="min-h-10 rounded-full border border-line bg-paper px-3 text-xs text-moss hover:bg-moss-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-55 motion-safe:transition-colors">
-                      {label}
+                    }} className="min-h-11 rounded-full border border-line bg-moss-soft px-3 text-left text-sm font-medium text-moss hover:border-moss hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-55 motion-safe:transition-colors">
+                      {message}
                     </button>
                   ))}
                 </div>
@@ -451,9 +524,9 @@ export default function ChatWidget() {
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
                 placeholder="Ask about Evermore"
-                className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 text-base placeholder:text-muted focus-visible:outline-2 focus-visible:outline-moss sm:text-sm"
+                className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 text-base placeholder:text-ink-soft focus-visible:outline-2 focus-visible:outline-moss sm:text-sm"
               />
-              <button type="submit" disabled={Boolean(pending) || isOffline || !input.trim()} aria-label="Send message" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-ink text-paper hover:bg-ink-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50">
+              <button type="submit" disabled={Boolean(pending) || isOffline || !input.trim()} aria-label="Send message" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-moss text-paper hover:bg-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50">
                 <Send className="h-4 w-4" aria-hidden="true" />
               </button>
             </form>

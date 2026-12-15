@@ -1,22 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { Mail, Phone, MapPin, Clock, ChevronDown, CheckCircle2, AlertCircle } from "lucide-react";
+import { SUPPORT_EMAIL } from "../data/support";
 import { submitContactApi } from "../utils/api";
 
 const cards = [
-  { icon: Mail, title: "Email Us", sub: "We'll respond within 24 hours", value: "support@theevermore.com" },
+  { icon: Mail, title: "Email Us", sub: "We'll respond within 24 hours", value: SUPPORT_EMAIL },
   { icon: Phone, title: "Call Us", sub: "Mon – Fri, 9:00 – 18:00", value: "+94 71 234 5678" },
   { icon: MapPin, title: "Visit Us", sub: "Flagship studio", value: "Negombo, Sri Lanka" },
   { icon: Clock, title: "Working Hours", sub: "Available", value: "Mon – Fri, 9:00 – 18:00" },
 ];
 
 const faqs = [
-  { q: "How do I track my order?", a: "Once your order is placed, you can monitor its progress in real-time under My Account -> Order History or using your order reference." },
-  { q: "What is your return policy?", a: "We offer a 30-day window for returns of unworn garments in their original condition and packaging." },
-  { q: "Do you offer size exchanges?", a: "Yes, contact our studio team with your order reference and desired size to arrange a complimentary size exchange." },
-  { q: "Can I cancel my order?", a: "Orders in 'Pending' status can be cancelled directly through your Account dashboard, immediately releasing reserved stock." },
+  { id: "tracking", q: "How do I track my order?", a: "Once your order is placed, you can monitor its progress in real-time under My Account -> Order History or using your order reference." },
+  { id: "returns", q: "What is your return policy?", a: "We offer a 30-day window for returns of unworn garments in their original condition and packaging." },
+  { id: "exchanges", q: "Do you offer size exchanges?", a: "Yes, contact our studio team with your order reference and desired size to arrange a complimentary size exchange." },
+  { id: "cancellation", q: "Can I cancel my order?", a: "Orders in 'Pending' status can be cancelled directly through your Account dashboard, immediately releasing reserved stock." },
 ];
 
 export default function Contact() {
+  const location = useLocation();
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -27,6 +30,10 @@ export default function Contact() {
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState(null);
   const [expandedFaq, setExpandedFaq] = useState(null);
+
+  useEffect(() => {
+    if (location.hash === "#returns") setExpandedFaq("returns");
+  }, [location]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -155,17 +162,20 @@ export default function Contact() {
           <p className="font-mono-label text-xs uppercase text-muted mb-1">Common Questions</p>
           <h2 className="font-display text-xl font-semibold mb-5">FAQs</h2>
           <div className="space-y-2.5">
-            {faqs.map((f, idx) => {
-              const isExpanded = expandedFaq === idx;
+            {faqs.map((f) => {
+              const isExpanded = expandedFaq === f.id;
               return (
                 <div
-                  key={idx}
+                  key={f.id}
                   className="bg-paper border border-line rounded-xl overflow-hidden transition-colors"
                 >
                   <button
+                    id={f.id === "returns" ? f.id : undefined}
                     type="button"
-                    onClick={() => setExpandedFaq(isExpanded ? null : idx)}
-                    className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-left"
+                    aria-expanded={isExpanded}
+                    aria-controls={`faq-${f.id}`}
+                    onClick={() => setExpandedFaq(isExpanded ? null : f.id)}
+                    className="w-full scroll-mt-24 flex items-center justify-between px-4 py-3 text-sm font-medium text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-moss"
                   >
                     <span>{f.q}</span>
                     <ChevronDown
@@ -173,11 +183,9 @@ export default function Contact() {
                       className={`text-muted transition-transform ${isExpanded ? "rotate-180" : ""}`}
                     />
                   </button>
-                  {isExpanded && (
-                    <div className="px-4 pb-3.5 pt-1 text-xs text-muted border-t border-line/60">
-                      {f.a}
-                    </div>
-                  )}
+                  <div id={`faq-${f.id}`} hidden={!isExpanded} className="px-4 pb-3.5 pt-1 text-xs text-muted border-t border-line/60">
+                    {f.a}
+                  </div>
                 </div>
               );
             })}
@@ -186,11 +194,24 @@ export default function Contact() {
           <div className="mt-6 bg-paper border border-line rounded-xl p-5 text-center">
             <p className="text-sm font-medium mb-1">Direct Support</p>
             <p className="text-xs text-muted mb-3">Our team is available Mon – Fri, 9:00 – 18:00 (GMT+5:30).</p>
-            <span className="text-sm font-mono-label bg-card border border-line rounded-full px-3.5 py-1.5 inline-block text-ink">
-              support@theevermore.com
-            </span>
+            <a href={`mailto:${SUPPORT_EMAIL}`} className="text-sm font-mono-label bg-card border border-line rounded-full px-3.5 py-1.5 inline-block text-ink hover:underline">
+              {SUPPORT_EMAIL}
+            </a>
           </div>
         </div>
+      </div>
+      <div className="mt-8 grid gap-4 sm:grid-cols-2">
+        <section className="bg-card border border-line rounded-2xl p-5 sm:p-6" aria-labelledby="sizing">
+          <h2 id="sizing" tabIndex={-1} className="scroll-mt-24 font-display text-xl font-semibold mb-2">Sizing Guide</h2>
+          <p className="text-sm text-ink-soft">
+            Check the available sizes on the garment’s product page. For help choosing a size, email our studio team at{" "}
+            <a href={`mailto:${SUPPORT_EMAIL}`} className="text-moss underline">{SUPPORT_EMAIL}</a>.
+          </p>
+        </section>
+        <section className="bg-card border border-line rounded-2xl p-5 sm:p-6" aria-labelledby="shipping">
+          <h2 id="shipping" tabIndex={-1} className="scroll-mt-24 font-display text-xl font-semibold mb-2">Shipping</h2>
+          <p className="text-sm text-ink-soft">Evermore’s published delivery estimate is 3–5 business days, with free shipping on orders of $150 or more.</p>
+        </section>
       </div>
     </div>
   );

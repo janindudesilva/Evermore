@@ -4,6 +4,9 @@ import { optionalAuth } from "../middleware/auth.js";
 import { createRateLimiter } from "../middleware/rateLimiter.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { CHAT_SESSION_TTL_MS, getChatSessionStore } from "../services/chatSessionStore.js";
+import { getChatOrderStatus, readTrackingRequest } from "../services/chatOrderTracking.js";
+import { verifyChatShopping, verifyChatShoppingSections } from "../services/verifyChatShopping.js";
+import { readV2Catalogue, readV2Sections, V2_CATALOGUE_FALLBACKS } from "../services/verifyV2Catalogue.js";
 
 const router = Router();
 const LOCAL_ASSISTANT_CHAT_URL = "http://127.0.0.1:3001/chat";
@@ -54,14 +57,19 @@ const VERIFIED_INVENTORY_ACTIONS = new Set([
 const UNCONFIRMED_CHAT_REPLY =
   "I don't have confirmed information about that right now. Please contact our support team for assistance.";
 const GUIDANCE_PATHS = new Set(["/sign-in", "/register", "/account", "/contact"]);
+const TRACKING_OUTCOMES = new Set(["AUTH_REQUIRED", "ORDER_REFERENCE_REQUIRED", "ORDER_STATUS_FOUND", "ORDER_NOT_FOUND", "ORDER_STATUS_UNAVAILABLE"]);
+const PROXY_TIMEOUT_MS = 90_000;
 
-function modelBudget(name, fallback) {
-  const raw = process.env[name]?.trim();
-  const value = raw ? Number(raw) : NaN;
-  return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+export function readChatModelBudget(scope, env = process.env) {
+  const configured = [env[`LLM_MAX_CALLS_PER_${scope}`], env[`GEMINI_MAX_CALLS_PER_${scope}`]]
+    .map((raw) => typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw) : NaN)
+    .filter(Number.isSafeInteger);
+  return Math.min(scope === "TURN" ? 4 : 40, ...configured);
 }
 
 function replyWithEvidence(res, message, data) {
+  res.locals.chatRoute = data.route;
+  if (data.route === "PRODUCT") res.locals.catalogueVerified = data.verified === true;
   const evidenceRecords = data.evidenceRecords?.length ? data.evidenceRecords : [{
     type: "route",
     source: "store_chat_router",
@@ -201,7 +209,36 @@ router.post("/rotate", chatLimiter, optionalAuth, async (req, res) => {
  * Accepts user messages, manages session context, enforces authorization guards,
  * forwards queries to the AI assistant, and returns verified responses with product data.
  */
-router.post("/", chatLimiter, optionalAuth, async (req, res) => {
+function observeChat(_req, res, next) {
+  const requestId = randomUUID();
+  const started = performance.now();
+  const routes = ["SECURITY", "ACCOUNT_ORDER", "OUT_OF_SCOPE", "PRODUCT", "POLICY", "CONTACT", "CONVERSATION", "CLARIFY", "UNCLEAR"];
+  const disconnect = new AbortController();
+  res.locals.chatRequestId = requestId;
+  res.locals.chatDeadline = started + PROXY_TIMEOUT_MS;
+  res.locals.chatSignal = AbortSignal.any([disconnect.signal, AbortSignal.timeout(PROXY_TIMEOUT_MS)]);
+  function complete(disconnected) {
+    const route = routes.includes(res.locals.chatRoute) ? res.locals.chatRoute : null;
+    console.info(JSON.stringify({ event: "backend.chat_completed", timestamp: new Date().toISOString(), requestId, route,
+      assistantForwarded: Boolean(res.locals.assistantForwarded), httpStatus: res.headersSent ? res.statusCode : null,
+      disconnected, proxyFailure: res.locals.proxyFailure ?? null,
+      catalogueVerified: res.locals.catalogueVerified ?? null, orderTrackingOutcome: res.locals.orderTrackingOutcome ?? null,
+      catalogueProofState: res.locals.catalogueProofState ?? null,
+      catalogueProofRejection: res.locals.catalogueProofRejection ?? null,
+      reservedModelCalls: res.locals.modelCallAllowance ?? null,
+      reportedModelCalls: res.locals.reportedModelCalls ?? null, modelSettlement: res.locals.modelSettlement ?? null,
+      durationMs: Math.round(performance.now() - started) }));
+  }
+  res.once("finish", () => complete(false));
+  res.once("close", () => {
+    if (res.writableFinished) return;
+    disconnect.abort();
+    complete(true);
+  });
+  next();
+}
+
+router.post("/", observeChat, chatLimiter, optionalAuth, async (req, res) => {
   try {
     const { message, sessionId: rawSessionId } = req.body || {};
 
@@ -211,6 +248,7 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
 
     const cleanMessage = message.trim().slice(0, 1000);
     const store = getChatSessionStore(req);
+    const managesSession = store.persistent || store.managed;
     const session = await resolveChatSession(rawSessionId, req.user, store);
     let sessionId = refreshToken(session.payload, session.ephemeral);
     let contextLost = session.contextLost;
@@ -262,9 +300,10 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       });
     }
 
-    // Reject non-Evermore / food / general off-topic "order" requests before auth guard
+    // Only reject clear non-Evermore orders here. The assistant handles shopping
+    // occasions and other ambiguous phrases after its own security checks.
     const isOffTopicOrder =
-      /\b(pizz?as?|burger|food|coffee|lunch|dinner|taxi|uber|flight|hotel|groceries)\b/i.test(
+      /\b(?:order|book|reserve)\s+(?:(?:me|us|a|an|some|the)\s+)*(?:pizz?as?|burgers?|food|coffee|lunch|dinner|taxi|uber|flight|hotel|groceries)(?=\s*(?:[?.!,;]|$)|\s+(?:from|for|to|now|please)\b)/i.test(
         cleanMessage
       );
 
@@ -279,6 +318,15 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
         products: [],
         sessionId,
       });
+    }
+
+    const tracking = readTrackingRequest(cleanMessage);
+    if (tracking) {
+      res.set("Cache-Control", "no-store");
+      const result = await getChatOrderStatus(req.user?._id, tracking.reference);
+      if (res.locals.chatSignal.aborted) return;
+      if (TRACKING_OUTCOMES.has(result.action)) res.locals.orderTrackingOutcome = result.action;
+      return replyWithEvidence(res, "Order tracking", { ...result, sessionId });
     }
 
     // Keep clear personal order requests behind authentication. Public help and mixed
@@ -301,22 +349,28 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
 
     const assistantUrl = assistantChatUrl();
 
-    let fastApiData = null;
+    let assistantResponse = null;
     let modelCallAllowance;
-    if (store.persistent) {
+    if (managesSession) {
       modelCallAllowance = 0;
       if (!session.ephemeral && store.reserveModelCalls) {
         try {
-          modelCallAllowance = await store.reserveModelCalls(session.scope,
-            Math.min(4, modelBudget("GEMINI_MAX_CALLS_PER_TURN", 4)),
-            modelBudget("GEMINI_MAX_CALLS_PER_CONVERSATION", 40));
+          modelCallAllowance = await store.reserveModelCalls(session.scope, readChatModelBudget("TURN"),
+            readChatModelBudget("CONVERSATION"), res.locals.chatRequestId);
         } catch {
+          res.locals.modelSettlement = "RESERVE_FAILED";
           console.warn("[ChatUsage] Unable to reserve model budget");
         }
       }
+      res.locals.modelCallAllowance = modelCallAllowance;
+      if (modelCallAllowance > 0) res.locals.modelSettlement = "HELD";
     }
     try {
       if (!assistantUrl) throw new Error("ASSISTANT_CHAT_URL is required on Vercel");
+      res.locals.chatSignal.throwIfAborted();
+      const remainingMs = Math.floor(res.locals.chatDeadline - performance.now());
+      if (remainingMs <= 0) throw new DOMException("Proxy deadline elapsed", "TimeoutError");
+      res.locals.assistantForwarded = true;
       const resp = await fetch(assistantUrl, {
         method: "POST",
         headers: {
@@ -324,37 +378,48 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
           "Accept": "application/json",
           "User-Agent": "Evermore-Express-Chat-Proxy",
           "x-internal-key": process.env.EVERMORE_INTERNAL_API_KEY || "",
+          "x-evermore-request-id": res.locals.chatRequestId,
+          "x-evermore-time-budget-ms": String(remainingMs),
         },
         body: JSON.stringify({
           message: cleanMessage,
           sessionId: session.scope.sessionId,
           sessionEpoch: session.scope.sessionEpoch,
-          ...(store.persistent ? { sessionManaged: true, sessionState: session.state, modelCallAllowance } : {}),
+          ...(managesSession ? { sessionManaged: true, sessionState: session.state, modelCallAllowance } : {}),
           ...(req.user?._id ? { userId: String(req.user._id) } : {}),
         }),
-        signal: AbortSignal.timeout(90000), // 90-second timeout guard as the AI service may need time to wake up
+        signal: res.locals.chatSignal,
         redirect: "error",
       });
 
       if (!resp.ok) {
-        throw new Error(`FastAPI responded with HTTP status ${resp.status}`);
+        res.locals.proxyFailure = "ASSISTANT_HTTP_ERROR";
+        throw new Error(`Assistant responded with HTTP status ${resp.status}`);
       }
 
       const result = await resp.json();
-      const actual = result.usage?.modelCalls;
-      if (modelCallAllowance > 0 && Number.isSafeInteger(actual) && actual >= 0 && actual <= modelCallAllowance) {
+      const receipt = result.modelUsageReceipt;
+      const actual = receipt?.modelCalls;
+      if (modelCallAllowance > 0 && receipt?.version === 1 && receipt.requestId === res.locals.chatRequestId &&
+          actual === result.usage?.modelCalls && Number.isSafeInteger(actual) && actual >= 0 && actual <= modelCallAllowance) {
+        res.locals.reportedModelCalls = actual;
         try {
-          await store.settleModelCalls(session.scope, modelCallAllowance, actual);
+          if (await store.settleModelCalls(session.scope, modelCallAllowance, actual, res.locals.chatRequestId)) {
+            res.locals.modelSettlement = "SETTLED";
+          }
         } catch {
           console.warn("[ChatUsage] Unable to settle model budget");
         }
       }
+      res.locals.chatSignal.throwIfAborted();
 
       if (typeof result.reply !== "string" || !result.reply.trim()) {
         throw new Error("Assistant returned an empty reply");
       }
 
-      if (store.persistent && !session.ephemeral) {
+      const memoryPatch = result.conversation?.memoryPatch;
+      if (managesSession && !session.ephemeral && memoryPatch === undefined &&
+          (store.persistent || result.responseVersion === 2 || result.conversation !== undefined)) {
         try {
           if (result.contextLost || !result.conversation || typeof result.conversation !== "object" ||
               !(await store.saveSession(session.scope, result.conversation)) ||
@@ -374,10 +439,11 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
         ? result.toolCalls.at(-1)
         : null;
 
-      const requestedSize = typeof lastCall?.args?.size === "string"
+      const scoped = result.shoppingSections ? verifyChatShoppingSections(result, cleanMessage, UNCONFIRMED_CHAT_REPLY) : null;
+      const requestedSize = !scoped && typeof lastCall?.args?.size === "string"
         ? lastCall.args.size.trim().toUpperCase()
         : null;
-      const products = Array.isArray(result.products) ? result.products : [];
+      const products = scoped?.products ?? (Array.isArray(result.products) ? result.products : []);
       const route = result.route || (lastCall ? "SUPPORTED" : "UNCLEAR");
       const routes = Array.isArray(result.routes) ? result.routes : [];
       const isAccountGuidance = route === "ACCOUNT_ORDER" || routes.includes("ACCOUNT_ORDER");
@@ -393,24 +459,68 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       const inventoryIds = new Set(evidenceRecords
         .filter((record) => record.type === "inventory" || record.type === "catalogue")
         .map((record) => record.referenceId));
+      const mixed = route === "PRODUCT" && typeof result.replySections?.local === "string" &&
+        typeof result.replySections?.catalogue === "string" &&
+        result.reply === `${result.replySections.local} ${result.replySections.catalogue}` ? result.replySections : null;
+      const isV2 = result.responseVersion === 2 || result.verification?.version === 2;
+      const versionMismatch = result.responseVersion !== undefined && ![1, 2].includes(result.responseVersion);
+      const v2Sections = isV2 && result.v2Sections ? readV2Sections(result, cleanMessage, res.locals.chatRequestId) : null;
+      const shoppingMessage = v2Sections?.shoppingMessage ?? cleanMessage;
+      const v2Catalogue = route === "PRODUCT" && isV2
+        ? result.v2Sections && !v2Sections ? { state: "UNCONFIRMED", reply: UNCONFIRMED_CHAT_REPLY }
+          : readV2Catalogue(result, shoppingMessage, res.locals.chatRequestId, managesSession ? session.state?.v2Memory?.slots ?? {} : undefined)
+        : null;
+      const inventoryResult = v2Catalogue
+        ? { ...result, reply: v2Catalogue.reply, routes: [], verification: v2Catalogue.valid ? { ...result.verification, version: 1 } : null }
+        : mixed ? { ...result, reply: mixed.catalogue, routes: [] } : result;
+      const verification = !isV2 && !versionMismatch && scoped ? scoped.verification
+        : route === "PRODUCT" ? verifyChatShopping(versionMismatch ? { ...inventoryResult, verification: null } : inventoryResult, shoppingMessage, inventoryIds) : null;
+      const shoppingVerified = verification?.eligible === true;
       const isVerifiedComparison =
-        route === "PRODUCT" && result.comparison === true && result.verified === true && products.length === 2 &&
+        route === "PRODUCT" && result.comparison === true && result.verified === true &&
+        (products.length === 2 || (verification.eligible && result.verification?.operation === "extremes" && products.length > 0)) &&
         products.every((product) => inventoryIds.has(product?.id));
       const modelUnavailable = ["RATE_LIMITED", "UNAVAILABLE"].includes(result.usage?.modelStatus);
       const needsCatalogueClarification = route === "PRODUCT" && result.clarification === true &&
         result.verified === false && products.length === 0 && lastCall?.status === "NO_MATCHES";
-      const toolAction = needsCatalogueClarification ? "CLARIFICATION_NEEDED" :
+      const toolAction = scoped ? (shoppingVerified ? (products.length ? "FOUND" : "NO_MATCHES") : "UNCONFIRMED") : needsCatalogueClarification ? "CLARIFICATION_NEEDED" :
         isVerifiedComparison ? "FOUND" : lastCall?.status || (modelUnavailable ? "BACKEND_UNAVAILABLE" : "UNKNOWN");
       const confirmedAbsence = !["NO_MATCHES", "PRODUCT_NOT_FOUND"].includes(toolAction) || (
         products.length === 0 && evidenceRecords.some((record) => record.type === "catalogue" &&
           record.referenceId === (toolAction === "NO_MATCHES" ? "search_products" : "check_variant_stock")));
-      const isVerifiedInventory = route === "PRODUCT" && inventoryIds.size > 0 && confirmedAbsence &&
-        VERIFIED_INVENTORY_ACTIONS.has(toolAction) && products.every((product) => inventoryIds.has(product?.id));
+      const catalogueAction = VERIFIED_INVENTORY_ACTIONS.has(toolAction) || (isV2 && toolAction === "CALCULATED");
+      const isVerifiedInventory = route === "PRODUCT" && shoppingVerified && inventoryIds.size > 0 && confirmedAbsence &&
+        catalogueAction && products.every((product) => inventoryIds.has(product?.id));
       const isVerifiedStoreInfo = route !== "PRODUCT" && route !== "ACCOUNT_ORDER" &&
         [route, ...routes].some((item) => item === "POLICY" || item === "CONTACT") &&
         evidenceRecords.some((record) => record.type === "knowledge");
-      const verified = result.verified === true && (isVerifiedInventory || isVerifiedStoreInfo);
-      const inventoryClaimRejected = !verified && VERIFIED_INVENTORY_ACTIONS.has(toolAction);
+      const verified = !versionMismatch && result.verified === true && (isVerifiedInventory || isVerifiedStoreInfo);
+      if (managesSession && memoryPatch !== undefined) {
+        const allowed = (route === "PRODUCT" && verified && ["MERGE", "REPLACE"].includes(memoryPatch?.operation)) ||
+          (verified && ["POLICY", "CONTACT"].includes(route) && memoryPatch?.operation === "SWITCH_TOPIC" && memoryPatch.topic === "policy") ||
+          (route === "CONVERSATION" && ["REMOVE", "RESET"].includes(memoryPatch?.operation));
+        let saved;
+        try {
+          if (allowed && !session.ephemeral && !result.contextLost) saved = await store.applyV2Patch?.(session.scope, memoryPatch);
+          if (allowed && session.scope.ownerId && await store.getEpoch(session.scope.ownerId) !== session.scope.sessionEpoch) saved = "STALE";
+        } catch {
+          console.warn("[ChatSessions] Unable to apply V2 memory patch");
+        }
+        if (allowed && !["APPLIED", "DUPLICATE"].includes(saved)) {
+          return replyWithEvidence(res, "Chat context changed", {
+            reply: "I couldn’t save that update to this conversation. Please try your request again.", route: "CLARIFY",
+            action: "CLARIFICATION_NEEDED", verified: false, products: [], sessionId,
+          });
+        }
+      }
+      const inventoryClaimRejected = !verified && catalogueAction;
+      const publicState = versionMismatch ? "UNCONFIRMED" : v2Catalogue
+        ? (verified || !v2Catalogue.valid ? v2Catalogue.state : "UNCONFIRMED")
+        : isV2 ? (requiresAuth ? "AUTH_REQUIRED" : route === "CLARIFY" ? "CLARIFICATION" : isVerifiedStoreInfo && verified ? "POLICY" : "REPLY") : null;
+      if (v2Catalogue) {
+        res.locals.catalogueProofState = publicState;
+        res.locals.catalogueProofRejection = v2Catalogue.rejection ?? null;
+      }
 
       const UNAVAILABLE_STATUSES = new Set([
         "SIZE_NOT_OFFERED",
@@ -427,6 +537,10 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       const displayProducts = (verified && isVerifiedInventory ? products : [])
         .filter(() => isVerifiedComparison || !UNAVAILABLE_STATUSES.has(toolAction))
         .map((product) => {
+          if (v2Catalogue) {
+            const { id, name, price, color, sizes, stock, url, image } = product;
+            product = { id, name, price, color, sizes, stock, url, ...(image ? { image } : {}) };
+          }
           const quantity = requestedSize ? product.stock?.[requestedSize] : undefined;
 
           if (
@@ -440,10 +554,12 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
           return product;
         });
 
-      fastApiData = {
-        response: inventoryClaimRejected && !evidenceRecords.some((record) => record.type === "knowledge")
-          ? UNCONFIRMED_CHAT_REPLY
-          : result.reply,
+      assistantResponse = {
+        response: versionMismatch ? UNCONFIRMED_CHAT_REPLY : v2Catalogue
+          ? [v2Sections?.reply, verified ? v2Catalogue.reply : V2_CATALOGUE_FALLBACKS[publicState] ?? UNCONFIRMED_CHAT_REPLY].filter(Boolean).join("\n\n")
+          : scoped?.reply ?? (inventoryClaimRejected
+          ? (mixed ? `${mixed.local} ${UNCONFIRMED_CHAT_REPLY}` : UNCONFIRMED_CHAT_REPLY)
+          : result.reply),
         products: displayProducts,
         route,
         routes,
@@ -456,16 +572,34 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
         accountContextMismatch: isAccountGuidance && result.requiresAuth !== requiresAuth,
         decision_source: "evermore_assistant",
         verified,
-        evidenceRecords: verified ? evidenceRecords
-          : evidenceRecords.filter((record) => record.type === "route" || record.type === "knowledge"),
+        ...(publicState ? { presentation: { version: 2, state: publicState,
+          retryable: ["PARTIAL", "INVENTORY_UNAVAILABLE"].includes(publicState),
+          ...(v2Sections?.verified ? { policyVerified: true } : {}),
+        } } : {}),
+        ...(route === "PRODUCT" ? { verification } : {}),
+        evidenceRecords: [...(verified ? evidenceRecords
+          : evidenceRecords.filter((record) => record.type === "route" || record.type === "knowledge")), ...(v2Sections?.evidence ?? [])],
       };
-    } catch {
+    } catch (error) {
+      if (modelCallAllowance > 0 && !res.locals.assistantForwarded) {
+        try {
+          if (await store.settleModelCalls(session.scope, modelCallAllowance, 0, res.locals.chatRequestId)) {
+            res.locals.modelSettlement = "SETTLED";
+            res.locals.reportedModelCalls = 0;
+          }
+        } catch {
+          console.warn("[ChatUsage] Unable to release unforwarded model budget");
+        }
+      }
+      if (res.destroyed) return;
+      res.locals.proxyFailure ??= error?.name === "TimeoutError" ? "DEADLINE" : "ASSISTANT_UNAVAILABLE";
       console.error("[ChatProxy] Assistant request failed");
       return replyWithEvidence(res, "Assistant fallback response", {
         reply: "Our shopping assistant is momentarily unavailable. You can browse our collection directly or reach our support team at support@theevermore.com.",
         route: "UNCLEAR",
         intent: "service_offline",
         action: "BACKEND_UNAVAILABLE",
+        presentation: { version: 2, state: "ASSISTANT_UNAVAILABLE", retryable: true },
         verified: false,
         products: [],
         sessionId,
@@ -480,18 +614,20 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       requiresAuth = false,
       guidancePath = null,
       accountContextMismatch = false,
-      response: mlResponse = null,
+      response: assistantReply = null,
       decision_source = "unknown",
       needs_review = false,
       products: matchedProducts = [],
       verified = false,
+      verification = null,
+      presentation = null,
       evidenceRecords = [],
-    } = fastApiData || {};
+    } = assistantResponse || {};
 
     // Requirement 3: External third-party transactions (e.g. Amazon, Nike, Zara orders) are out of scope
     if (action === "REDIRECT") {
       return replyWithEvidence(res, "External transaction redirect", {
-        reply: mlResponse || "I can assist with Evermore purchases, but I can't access another retailer's orders.",
+        reply: assistantReply || "I can assist with Evermore purchases, but I can't access another retailer's orders.",
         route,
         intent,
         action,
@@ -521,8 +657,8 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
 
     return replyWithEvidence(res, "Assistant response retrieved", {
       reply: contextLost
-        ? `Earlier conversation context is unavailable, so this conversation will start fresh. ${mlResponse}`
-        : mlResponse,
+        ? `Earlier conversation context is unavailable, so this conversation will start fresh. ${assistantReply}`
+        : assistantReply,
       route,
       ...(routes.length ? { routes } : {}),
       intent,
@@ -532,6 +668,8 @@ router.post("/", chatLimiter, optionalAuth, async (req, res) => {
       decisionSource: decision_source || route,
       needsReview: needs_review,
       verified,
+      ...(verification ? { verification } : {}),
+      ...(presentation ? { presentation } : {}),
       evidenceRecords,
       ...(contextLost ? { contextLost: true } : {}),
       products: matchedProducts,

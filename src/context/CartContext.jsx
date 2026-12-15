@@ -1,9 +1,9 @@
-import { createContext, useContext, useMemo, useState, useEffect } from "react";
+import { createContext, useContext, useMemo, useState, useEffect, useRef } from "react";
 
 const CartContext = createContext(null);
 
 export function CartProvider({ children }) {
-  const [items, setItems] = useState(() => {
+  const [items, renderItems] = useState(() => {
     try {
       const saved = localStorage.getItem("evermore_cart");
       return saved ? JSON.parse(saved) : [];
@@ -11,6 +11,11 @@ export function CartProvider({ children }) {
       return [];
     }
   });
+  const currentItems = useRef(items);
+  const setItems = (update) => {
+    currentItems.current = update(currentItems.current);
+    renderItems(currentItems.current);
+  };
 
   // Persist cart to localStorage
   useEffect(() => {
@@ -60,6 +65,16 @@ export function CartProvider({ children }) {
     return true;
   };
 
+  const addConfirmedItem = (product, size) => {
+    const key = `${product._id || product.id}-${size}`;
+    const existing = currentItems.current.find((item) => item.key === key);
+    const stock = Object.hasOwn(product.stock || {}, size) ? product.stock[size] : undefined;
+    if (!Number.isSafeInteger(stock) || stock <= 0) return "unavailable";
+    if (existing && existing.price !== product.price) return "price_changed";
+    if (existing && existing.qty >= stock) return "limit";
+    return addItem(product, size) ? "added" : "unavailable";
+  };
+
   const updateQty = (key, qty) => {
     const parsed = parseInt(qty) || 0;
     setItems((prev) => {
@@ -76,7 +91,7 @@ export function CartProvider({ children }) {
 
   const removeItem = (key) => setItems((prev) => prev.filter((i) => i.key !== key));
   const clearCart = () => {
-    setItems([]);
+    setItems(() => []);
     try {
       localStorage.removeItem("evermore_cart");
     } catch (e) {
@@ -91,7 +106,7 @@ export function CartProvider({ children }) {
   const count = useMemo(() => items.reduce((sum, i) => sum + i.qty, 0), [items]);
 
   return (
-    <CartContext.Provider value={{ items, addItem, updateQty, removeItem, clearCart, subtotal, count }}>
+    <CartContext.Provider value={{ items, addItem, addConfirmedItem, updateQty, removeItem, clearCart, subtotal, count }}>
       {children}
     </CartContext.Provider>
   );

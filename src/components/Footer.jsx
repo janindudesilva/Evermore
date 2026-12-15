@@ -1,9 +1,24 @@
 import { useState } from "react";
-import { AtSign, MessageSquare, CirclePlay, CheckCircle2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { AtSign, MessageSquare, CheckCircle2 } from "lucide-react";
 import logo from "../assets/Evermore Logo.jpeg";
+import { SUPPORT_EMAIL } from "../data/support";
 import { submitNewsletterApi, unsubscribeNewsletterApi } from "../utils/api";
 
-export default function Footer() {
+const shopLinks = ["New Arrivals", "Essentials", "Outerwear", "Featured"].map((label) => ({
+  label,
+  to: `/shop?${new URLSearchParams({ category: label })}`,
+}));
+const supportLinks = [
+  { label: "Contact Us", to: "/contact" },
+  { label: "Sizing Guide", to: "/contact#sizing" },
+  { label: "Shipping", to: "/contact#shipping" },
+  { label: "Returns", to: "/contact#returns" },
+];
+const companyLinks = [{ label: "About", to: "/about" }];
+const iconClass = "w-8 h-8 rounded-full bg-paper border border-line flex items-center justify-center text-ink-soft hover:text-ink hover:border-gold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss transition-colors";
+
+export default function Footer({ onOpenChat, chatOpen }) {
   const [email, setEmail] = useState("");
   const [consent, setConsent] = useState(false);
   const [mode, setMode] = useState("subscribe"); // "subscribe" | "unsubscribe"
@@ -139,19 +154,19 @@ export default function Footer() {
             </div>
             <p className="text-sm text-muted mb-4 max-w-xs">Considered clothing, made from natural fibers and crafted to last.</p>
             <div className="flex gap-2">
-              {[AtSign, MessageSquare, CirclePlay].map((Icon, i) => (
-                <span
-                  key={i}
-                  className="w-8 h-8 rounded-full bg-paper border border-line flex items-center justify-center text-ink-soft hover:text-ink hover:border-gold transition-colors"
-                >
-                  <Icon size={14} strokeWidth={1.75} />
-                </span>
-              ))}
+              <a href={`mailto:${SUPPORT_EMAIL}`} aria-label="Email Evermore support" className={iconClass}>
+                <AtSign size={14} strokeWidth={1.75} aria-hidden="true" />
+              </a>
+              <button type="button" aria-label="Open Evermore AI Assistant" aria-haspopup="dialog"
+                aria-controls="evermore-chat" aria-expanded={chatOpen} className={iconClass}
+                onClick={(event) => onOpenChat(event.currentTarget)}>
+                <MessageSquare size={14} strokeWidth={1.75} aria-hidden="true" />
+              </button>
             </div>
           </div>
-          <FooterCol title="Shop" items={["New Arrivals", "Essentials", "Outerwear", "Featured"]} />
-          <FooterCol title="Support" items={["Contact Us", "Sizing Guide", "Shipping", "Returns"]} />
-          <FooterCol title="Company" items={["About", "Careers", "Journal"]} />
+          <FooterCol title="Shop" items={shopLinks} />
+          <FooterCol title="Support" items={supportLinks} />
+          <FooterCol title="Company" items={companyLinks} />
         </div>
         <p className="text-xs text-muted text-center pt-6 font-mono-label">
           © 2026 THE EVERMORE. All rights reserved.
@@ -166,9 +181,11 @@ function FooterCol({ title, items }) {
     <div>
       <p className="font-mono-label text-xs uppercase text-muted mb-3">{title}</p>
       <ul className="space-y-2 text-sm text-ink-soft">
-        {items.map((i) => (
-          <li key={i} className="hover:text-ink cursor-pointer transition-colors">
-            {i}
+        {items.map(({ label, to }) => (
+          <li key={to}>
+            <Link to={to} state={{ fromFooter: true }} className="rounded-sm hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss transition-colors">
+              {label}
+            </Link>
           </li>
         ))}
       </ul>

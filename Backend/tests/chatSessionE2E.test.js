@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import chatRoutes from "../routes/chatRoutes.js";
 import User from "../models/User.js";
 import Order from "../models/Order.js";
-import { createApp as createAssistantApp } from "../../../Evermore-AI-Assistant/evermore-assistant/src/server.js";
+import { createLegacyHttpApp as createAssistantApp } from "../../../Evermore-AI-Assistant/evermore-assistant/tests/fixtures/legacyHttpApp.js";
 import { SessionStore } from "../../../Evermore-AI-Assistant/evermore-assistant/src/sessions.js";
 import { SAMPLE_CATALOGUE } from "../../../Evermore-AI-Assistant/evermore-assistant/src/catalogue.js";
 
@@ -37,6 +37,9 @@ function createMilestoneOfflineModel() {
     }
 
     const userText = (last.parts?.[0]?.text || "").toLowerCase();
+    if (userText.includes("dinner reception")) {
+      return { text: JSON.stringify({ intent: "PRODUCT_RECOMMENDATION", productType: "shirt", occasion: "dinner reception" }) };
+    }
     const selectedMatch = sys.match(/selectedProductId:\s*([^\n]+)/);
     const selected = selectedMatch ? selectedMatch[1].trim() : "none";
 
@@ -157,6 +160,14 @@ test("E2E Session Lifecycle — Signed session preserves context across topic sw
     assert.equal(guestAccount.json.data.guidancePath, "/sign-in");
     assert.equal(guestAccount.json.data.requiresAuth, true);
     assert.deepEqual(guestAccount.json.data.products, []);
+
+    const outfit = await post("/api/chat", { message: "I need a shirt for a dinner reception" });
+    assert.equal(outfit.status, 200);
+    assert.equal(outfit.json.data.route, "PRODUCT");
+    assert.equal(outfit.json.data.verified, true);
+    assert.ok(outfit.json.data.products.length > 0);
+    const food = await post("/api/chat", { message: "Could you order me a pizza?" });
+    assert.equal(food.json.data.route, "OUT_OF_SCOPE");
 
     const registration = await post("/api/chat", { message: "How do I create an account?" });
     assert.equal(registration.json.data.guidancePath, "/register");

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import express from "express";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { createMongoChatSessionStore } from "../services/chatSessionStore.js";
-import chatRoutes, { rotateUserChatSession } from "../routes/chatRoutes.js";
+import chatRoutes, { readChatModelBudget, rotateUserChatSession } from "../routes/chatRoutes.js";
 import authRoutes from "../routes/authRoutes.js";
 import User from "../models/User.js";
 import { createApp as createAssistantApp } from "../../../Evermore-AI-Assistant/evermore-assistant/src/server.js";
+import { createLegacyHttpApp } from "../../../Evermore-AI-Assistant/evermore-assistant/tests/fixtures/legacyHttpApp.js";
 import { SAMPLE_CATALOGUE } from "../../../Evermore-AI-Assistant/evermore-assistant/src/catalogue.js";
 
 let mongo;
@@ -81,18 +83,101 @@ test("Phase 10 reserves model budget atomically across stores, counts actual cal
   const scope = { sessionId: "budget-test", ownerId: "customer-a", sessionEpoch: 0 };
   const other = { ...scope, ownerId: "customer-b" };
   const stores = [first, second];
-  const grants = await Promise.all(stores.map((store) => store.reserveModelCalls(scope, 4, 5)));
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const grants = await Promise.all(stores.map((store, i) => store.reserveModelCalls(scope, 4, 5, ids[i])));
   assert.deepEqual([...grants].sort(), [1, 4]);
-  assert.equal(await second.reserveModelCalls(scope, 4, 5), 0);
-  assert.equal(await second.reserveModelCalls(other, 4, 5), 0);
-  await Promise.all(stores.map((store, i) => store.settleModelCalls(scope, grants[i], 1)));
+  assert.equal(await second.reserveModelCalls(scope, 4, 5, randomUUID()), 0);
+  assert.equal(await second.reserveModelCalls(other, 4, 5, randomUUID()), 0);
+  assert.equal(await second.settleModelCalls(scope, grants[0], 1, randomUUID()), false);
+  assert.equal(await second.settleModelCalls(other, grants[0], 1, ids[0]), false);
+  assert.equal(await second.settleModelCalls(scope, grants[0] + 1, 1, ids[0]), false);
+  assert.ok((await Promise.all(stores.map((store, i) => store.settleModelCalls(scope, grants[i], 1, ids[i])))).every(Boolean));
+  assert.equal(await first.settleModelCalls(scope, grants[0], 0, ids[0]), false);
   assert.equal((await second.readSession(scope)).state.geminiCalls, 2);
-  assert.equal(await second.reserveModelCalls(scope, 4, 5), 3);
-  await second.settleModelCalls(scope, 3, 3);
+  assert.equal(await second.reserveModelCalls(scope, 4, 5, ids[0]), 0);
+  assert.equal(await second.reserveModelCalls(scope, 4, 5, ids[2]), 3);
+  assert.equal(await second.settleModelCalls(scope, 3, 3, ids[2]), true);
   assert.equal((await first.readSession(scope)).state.geminiCalls, 5);
-  assert.equal(await first.reserveModelCalls(scope, 4, 5), 0);
+  assert.equal(await first.reserveModelCalls(scope, 4, 5, randomUUID()), 0);
   await second.revokeSession(scope, Date.now() + 60_000);
-  assert.equal(await first.reserveModelCalls(scope, 4, 5), 0);
+  assert.equal(await first.reserveModelCalls(scope, 4, 5, randomUUID()), 0);
+});
+
+test("modern and legacy model limits can lower the backend caps, including to zero", () => {
+  assert.equal(readChatModelBudget("TURN", {}), 4);
+  assert.equal(readChatModelBudget("CONVERSATION", { LLM_MAX_CALLS_PER_CONVERSATION: "100" }), 40);
+  assert.equal(readChatModelBudget("TURN", { LLM_MAX_CALLS_PER_TURN: " ", GEMINI_MAX_CALLS_PER_TURN: "2" }), 2);
+  assert.equal(readChatModelBudget("TURN", { LLM_MAX_CALLS_PER_TURN: "0", GEMINI_MAX_CALLS_PER_TURN: "3" }), 0);
+});
+
+test("a first-turn reservation retries when another request creates the session between reads", async () => {
+  let updates = 0;
+  const store = createMongoChatSessionStore({ collection: {
+    async createIndex() {},
+    async findOneAndUpdate() { return ++updates === 1 ? null : { geminiBudgetUsed: 4 }; },
+    async findOne() { return { _id: "concurrently-created" }; },
+    async updateOne() { assert.fail("An active session does not need a second upsert"); },
+  } });
+  const scope = { sessionId: "first-turn-race", ownerId: null, sessionEpoch: 0 };
+  assert.equal(await store.reserveModelCalls(scope, 4, 5, randomUUID()), 1);
+  assert.equal(updates, 2);
+});
+
+test("shopping preferences survive the managed store and are cleared on revocation", async (t) => {
+  const store = storeFor(t, "chat_shopping_preferences");
+  const scope = { sessionId: "preferences-session", ownerId: "owner-one", sessionEpoch: 0 };
+  await store.saveSession(scope, {
+    turns: turn("A garment for a reception"),
+    activeFilters: { category: "dress", maxPrice: 120 },
+    shoppingContext: { occasion: "reception", style: "name@example.com", previousSize: "M", recommendation: true,
+      quantity: 2, excludedColors: ["black"] },
+  });
+  const { state } = await store.readSession(scope);
+  assert.equal(state.activeFilters.category, "dress");
+  assert.equal(state.activeFilters.maxPrice, 120);
+  assert.equal(state.shoppingContext.occasion, "reception");
+  assert.deepEqual(state.shoppingContext.excludedColors, ["black"]);
+  assert.equal(state.shoppingContext.style, null);
+  assert.equal(state.shoppingContext.quantity, 2);
+  assert.equal((await store.readSession({ ...scope, ownerId: "owner-two" })).blocked, true);
+  await store.revokeSession(scope, Date.now() + 60_000);
+  assert.equal((await store.readSession(scope)).state, undefined);
+});
+
+test("V2 slots use atomic revisions, idempotent operations and isolated session scopes", async (t) => {
+  let now = Date.now();
+  const first = storeFor(t, "v2_slots", { now: () => now, ttlMs: 60_000 });
+  const second = storeFor(t, "v2_slots", { now: () => now, ttlMs: 60_000 });
+  const scope = { sessionId: "v2-slot-owner", ownerId: "owner-v2", sessionEpoch: 0 };
+  const patch = (baseRevision, operation, fields) => ({ version: 1, id: randomUUID(), baseRevision, operation, ...fields });
+  await first.saveSession(scope, { turns: turn("Legacy shopping"), activeFilters: { size: "XL" } });
+  const browse = patch(0, "REPLACE", { slots: { filters: { maxPrice: 49 }, selectedProductId: "new-item", topic: "shopping" } });
+  assert.equal(await first.applyV2Patch(scope, browse), "APPLIED");
+  assert.equal(await second.applyV2Patch(scope, browse), "DUPLICATE");
+  assert.equal(await second.applyV2Patch({ ...scope, ownerId: "other" }, patch(1, "RESET")), "STALE");
+  assert.equal(await first.applyV2Patch(scope, patch(1, "MERGE", { slots: { filters: { privateNote: "secret" } } })), "INVALID");
+  assert.deepEqual((await Promise.all([
+    first.applyV2Patch(scope, patch(1, "MERGE", { slots: { filters: { size: "M" } } })),
+    second.applyV2Patch(scope, patch(1, "SWITCH_TOPIC", { topic: "policy" })),
+  ])).sort(), ["APPLIED", "STALE"]);
+  let state = (await first.readSession(scope)).state;
+  assert.equal(state.v2Memory.revision, 2);
+  assert.equal(state.v2Memory.slots.selectedProductId, "new-item");
+  assert.equal(state.activeFilters.size, "XL");
+  const reset = patch(2, "RESET");
+  assert.equal(await first.applyV2Patch(scope, reset), "APPLIED");
+  assert.equal(await first.applyV2Patch(scope, reset), "DUPLICATE");
+  state = (await first.readSession(scope)).state;
+  assert.deepEqual(state.v2Memory.slots, {});
+  assert.equal(state.v2Memory.revision, 3);
+  await first.rotateEpoch(scope.ownerId);
+  assert.equal(await second.applyV2Patch(scope, patch(3, "RESET")), "STALE");
+  const guest = { sessionId: "v2-slot-guest", ownerId: null, sessionEpoch: 0 };
+  await first.saveSession(guest, {});
+  now += 60_000;
+  assert.equal(await second.applyV2Patch(guest, patch(0, "RESET")), "STALE");
+  await first.revokeSession(guest, now + 60_000);
+  assert.equal(await second.applyV2Patch(guest, patch(0, "RESET")), "STALE");
 });
 
 async function listen(t, app) {
@@ -131,6 +216,98 @@ function mockEnv(t, name, value) {
   });
 }
 
+test("proxy settles only a matching usage receipt and aborts upstream on browser disconnect", { timeout: 10_000 }, async (t) => {
+  const store = storeFor(t, "s4_proxy_budget");
+  const upstream = "http://s4-assistant.fixture/chat";
+  const nativeFetch = globalThis.fetch;
+  const attempts = [];
+  const logs = [];
+  const started = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  mockEnv(t, "ASSISTANT_CHAT_URL", upstream);
+  mockEnv(t, "LLM_MAX_CALLS_PER_TURN", "2");
+  mockEnv(t, "LLM_MAX_CALLS_PER_CONVERSATION", "2");
+  mockEnv(t, "GEMINI_MAX_CALLS_PER_TURN", "4");
+  mockEnv(t, "GEMINI_MAX_CALLS_PER_CONVERSATION", "40");
+  t.mock.method(console, "info", (line) => logs.push(String(line)));
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, upstream);
+    const { message, modelCallAllowance } = JSON.parse(options.body);
+    attempts.push(modelCallAllowance);
+    const remaining = Number(options.headers["x-evermore-time-budget-ms"]);
+    assert.ok(remaining > 0 && remaining <= 90_000);
+    if (message === "disconnect fixture") {
+      return new Promise((_, reject) => {
+        options.signal.addEventListener("abort", () => { cancelled.resolve(); reject(options.signal.reason); }, { once: true });
+        started.resolve();
+      });
+    }
+    const modelCalls = modelCallAllowance > 0 ? 1 : 0;
+    return Response.json({ reply: "Fixture reply.", route: "CONVERSATION", usage: { modelCalls }, conversation: {},
+      modelUsageReceipt: { version: 1, modelCalls, requestId: message === "invalid receipt fixture"
+        ? randomUUID() : options.headers["x-evermore-request-id"] } });
+  });
+  const app = express();
+  app.locals.chatSessionStore = store;
+  app.use(express.json());
+  app.use("/api/chat", chatRoutes);
+  const origin = await listen(t, app);
+  const post = (message, sessionId, signal) => nativeFetch(origin + "/api/chat", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, sessionId }), signal,
+  });
+  const first = (await (await post("invalid receipt fixture")).json()).data;
+  await post("held reservation fixture", first.sessionId);
+  const second = (await (await post("valid receipt fixture")).json()).data;
+  assert.equal(second.modelUsageReceipt, undefined);
+  await post("valid remainder fixture", second.sessionId);
+  assert.deepEqual(attempts, [2, 0, 2, 1]);
+  const stop = new AbortController();
+  const pending = assert.rejects(post("disconnect fixture", undefined, stop.signal), { name: "AbortError" });
+  await started.promise;
+  stop.abort();
+  await pending;
+  await cancelled.promise;
+  const outcomes = logs.map((line) => JSON.parse(line));
+  assert.ok(outcomes.some(({ modelSettlement, reportedModelCalls }) => modelSettlement === "SETTLED" && reportedModelCalls === 1));
+  assert.ok(outcomes.some(({ modelSettlement, disconnected }) => modelSettlement === "HELD" && disconnected === true));
+  assert.doesNotMatch(logs.join("\n"), /invalid receipt fixture|valid remainder fixture|disconnect fixture/);
+});
+
+test("V2 managed turn patches survive a service swap and stay out of the public response", async (t) => {
+  const store = storeFor(t, "v2_managed_turn");
+  const key = "isolated-v2-loopback-key";
+  mockEnv(t, "EVERMORE_INTERNAL_API_KEY", key);
+  const makeAssistant = () => createAssistantApp({ sessionMode: "backend", internalApiKey: key,
+    catalogue: SAMPLE_CATALOGUE, logger: {}, generateContent: async () => ({ text: '{"action":"search"}' }) });
+  const first = await listen(t, makeAssistant());
+  const second = await listen(t, makeAssistant());
+  mockEnv(t, "ASSISTANT_CHAT_URL", first + "/chat");
+  const app = express();
+  app.locals.chatSessionStore = store;
+  app.use(express.json());
+  app.use("/api/chat", chatRoutes);
+  const root = await listen(t, app);
+  const post = async (message, sessionId) => {
+    const res = await fetch(root + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, sessionId }) });
+    assert.equal(res.status, 200);
+    const { data } = await res.json();
+    assert.equal(data.memoryPatch, undefined);
+    return data;
+  };
+  const browse = await post("Show the Oxford Shirt under $80");
+  assert.equal(browse.verified, true);
+  assert.equal(browse.products[0].id, "oxford-shirt");
+  process.env.ASSISTANT_CHAT_URL = second + "/chat";
+  const stock = await post("XL", browse.sessionId);
+  assert.equal(stock.verified, true);
+  assert.match(stock.reply, /Oxford Shirt.*size XL.*3 left/);
+  assert.equal((await post("Start over", stock.sessionId)).route, "CONVERSATION");
+  const cleared = await post("XL", stock.sessionId);
+  assert.equal(cleared.route, "CLARIFY");
+  assert.deepEqual(cleared.products, []);
+});
+
 test("Store-managed sessions survive swapping both services, revoke guest resets and isolate logout across instances", async (t) => {
   const first = storeFor(t, "chat_services");
   const second = storeFor(t, "chat_services");
@@ -140,7 +317,7 @@ test("Store-managed sessions survive swapping both services, revoke guest resets
   mockEnv(t, "JWT_SECRET", jwtSecret);
   t.mock.method(User, "findById", async (id) => ({ _id: id, role: "customer" }));
 
-  const assistantApp = () => createAssistantApp({
+  const assistantApp = () => createLegacyHttpApp({
     catalogue: SAMPLE_CATALOGUE, sessionMode: "backend", internalApiKey: key, generateContent: offlineModel,
   });
   const assistantUrls = [

@@ -4,15 +4,14 @@ node_modules/
 # Environment & secrets
 .env
 .env.*
-.env.local
-.env.*.local
+.envrc
 !.env.example
 !.env.*.example
 
 # Credentials & Cloud Auth
-*credential*.json
-*credentials*
-*secret*.json
+credentials.json
+secrets.json
+token.json
 client_secret*.json
 service-account*.json
 serviceAccountKey*.json
@@ -39,7 +38,22 @@ id_ed25519*
 *.sqlite3
 *.db
 *.dump
-*.sql
+/backups/
+/dumps/
 *.bak
 *.old
 *.orig
+
+# Backend-local output
+/dist/
+/build/
+/.vercel/
+/coverage/
+/.nyc_output/
+/logs/
+/backend.jsonl
+/tmp/
+/temp/
+*.log
+*.tmp
+*.temp

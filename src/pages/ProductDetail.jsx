@@ -5,6 +5,7 @@ import GarmentIcon from "../components/GarmentIcon";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { getProductByIdApi } from "../utils/api";
+import { getProductImages } from "../utils/productImages";
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -104,7 +105,7 @@ export default function ProductDetail() {
     );
   }
 
-  const hasImages = product.images && product.images.length > 0;
+  const images = getProductImages(product);
 
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-8 pb-16 sm:pb-24">
@@ -131,9 +132,9 @@ export default function ProductDetail() {
                 {product.tag}
               </span>
             )}
-            {hasImages ? (
+            {images.length > 0 ? (
               <img
-                src={product.images[selectedImage] || product.images[0]}
+                src={images[selectedImage] || images[0]}
                 alt={product.name}
                 className="w-full h-full object-cover"
               />
@@ -142,9 +143,9 @@ export default function ProductDetail() {
             )}
           </div>
 
-          {hasImages && product.images.length > 1 && (
+          {images.length > 1 && (
             <div className="flex gap-2.5 mt-3 overflow-x-auto pb-1">
-              {product.images.map((url, idx) => (
+              {images.map((url, idx) => (
                 <button
                   key={idx}
                   onClick={() => setSelectedImage(idx)}

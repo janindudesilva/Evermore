@@ -2,22 +2,23 @@
 node_modules/
 
 # Production / build output
-dist/
-dist-ssr/
-build/
+/dist/
+/dist-ssr/
+/build/
+/v2-s5-build/
+/.vercel/
 
 # Environment & secrets (keep examples)
 .env
 .env.*
-.env.local
-.env.*.local
+.envrc
 !.env.example
 !.env.*.example
 
 # Credentials & Cloud Auth
-*credential*.json
-*credentials*
-*secret*.json
+credentials.json
+secrets.json
+token.json
 client_secret*.json
 service-account*.json
 serviceAccountKey*.json
@@ -44,33 +45,53 @@ id_ed25519*
 *.sqlite3
 *.db
 *.dump
-*.sql
+/backups/
+/dumps/
 *.bak
 *.old
 *.orig
 
 # Logs & temporary files
-logs/
+/logs/
+/backend.jsonl
+/assistant.jsonl
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
-tmp/
-temp/
+/tmp/
+/temp/
 *.tmp
 *.temp
 
 # Vite & local overrides
-*.local
 .vite/
 
 # React Router generated files
 .react-router/
 
 # Test / coverage
-coverage/
+/coverage/
+/.nyc_output/
+/test-results/
+
+# Local evaluation outputs and private datasets
+/RAG_SYSTEM_AUDIT.md
+/EVALUATION_REPORT.md
+/eval/report.json
+/eval/*-report.json
+/eval/*-report-*.json
+/eval/checkpoint-*.json
+/eval/*-redacted.json
+/eval/reports/
+/eval/private/
+/eval/held-out.json
+/eval/held-out/
+/eval/heldout/*
+!/eval/heldout/TEMPLATE.json
+/private/
 
 # Editor directories and files
 .vscode/*

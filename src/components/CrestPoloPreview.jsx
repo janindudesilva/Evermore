@@ -1,10 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { Link } from "react-router-dom";
-import { RotateCw, MoveHorizontal, ArrowUpRight } from "lucide-react";
+import { RotateCw, MoveHorizontal } from "lucide-react";
 
 const TOTAL_FRAMES = 112;
 
-export default function JacketVideoScrubber({ product }) {
+export default function CrestPoloPreview() {
   const boxRef = useRef(null);
   const canvasRef = useRef(null);
   const framesRef = useRef([]);
@@ -19,13 +18,6 @@ export default function JacketVideoScrubber({ product }) {
   const dragStartProgressRef = useRef(0);
   const isDraggingRef = useRef(false);
 
-  const productData = product || {
-    _id: "evermore-field-jacket",
-    id: "evermore-field-jacket",
-    name: "Field Jacket",
-    price: 128,
-  };
-
   // Step 2: Preload every frame image into memory on mount
   useEffect(() => {
     let loadedCount = 0;
@@ -34,6 +26,7 @@ export default function JacketVideoScrubber({ product }) {
     for (let i = 1; i <= TOTAL_FRAMES; i++) {
       const img = new Image();
       const num = String(i).padStart(3, "0");
+      // The legacy directory name predates the polo preview.
       img.src = `/assets/field-jacket-frames/frame_${num}.jpg`;
 
       img.onload = () => {
@@ -254,6 +247,8 @@ export default function JacketVideoScrubber({ product }) {
       <div className="w-full h-full flex items-center justify-center bg-black relative">
         <canvas
           ref={canvasRef}
+          role="img"
+          aria-label="Evermore Crest Polo 360-degree preview"
           className="w-full h-full object-contain pointer-events-none transition-transform duration-300 group-hover:scale-105"
         />
 
@@ -279,11 +274,8 @@ export default function JacketVideoScrubber({ product }) {
       </div>
 
       {/* Bottom Info Glass Card */}
-      <div className="absolute bottom-2.5 sm:bottom-3.5 left-2.5 sm:left-3.5 right-2.5 sm:right-3.5 z-30 pointer-events-auto">
-        <Link
-          to={`/product/${productData._id || productData.id}`}
-          className="group/btn block bg-black/85 backdrop-blur-xl border border-white/15 hover:border-gold/50 rounded-xl sm:rounded-2xl overflow-hidden shadow-2xl transition-all duration-200"
-        >
+      <div className="absolute bottom-2.5 sm:bottom-3.5 left-2.5 sm:left-3.5 right-2.5 sm:right-3.5 z-30 pointer-events-none">
+        <div className="bg-black/85 backdrop-blur-xl border border-white/15 rounded-xl sm:rounded-2xl overflow-hidden shadow-2xl">
           <div className="w-full h-1 bg-white/10 overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-gold via-amber-300 to-gold transition-all duration-75"
@@ -291,27 +283,15 @@ export default function JacketVideoScrubber({ product }) {
             />
           </div>
 
-          <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <p className="text-xs sm:text-sm font-semibold text-white truncate leading-tight">
-                  {productData.name}
-                </p>
-                <span className="font-mono-label text-[9px] sm:text-[10px] uppercase bg-gold/20 text-gold px-1.5 py-0.5 rounded shrink-0">
-                  3D View
-                </span>
-              </div>
-              <p className="font-mono-label text-[11px] sm:text-xs text-white/70 leading-tight mt-0.5">
-                ${productData.price} USD
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1 text-[11px] sm:text-xs font-mono-label text-gold font-medium bg-gold/10 group-hover/btn:bg-gold group-hover/btn:text-black px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full transition-all duration-200 shrink-0">
-              <span>View</span>
-              <ArrowUpRight size={12} />
-            </div>
+          <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex items-center gap-2">
+            <p className="text-xs sm:text-sm font-semibold text-white leading-tight">
+              Evermore Crest Polo
+            </p>
+            <span className="font-mono-label text-[9px] sm:text-[10px] uppercase bg-gold/20 text-gold px-1.5 py-0.5 rounded shrink-0">
+              Concept preview
+            </span>
           </div>
-        </Link>
+        </div>
       </div>
     </div>
   );

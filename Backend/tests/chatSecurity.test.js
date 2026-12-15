@@ -1,9 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import express from "express";
 import chatRoutes, { rotateUserChatSession } from "../routes/chatRoutes.js";
+import { createMemoryChatSessionStore } from "../services/chatSessionStore.js";
 
 const ASSISTANT_URL = "http://assistant.test/chat";
+
+test("local managed sessions enforce scope, patch revisions, revocation and shared call limits", async () => {
+  const store = createMemoryChatSessionStore();
+  const scope = { sessionId: "user:fixture:0:one", ownerId: "fixture", sessionEpoch: 0 };
+  const collision = { ...scope, ownerId: "other" };
+  const requestId = randomUUID();
+  assert.deepEqual(await Promise.all([
+    store.reserveModelCalls(scope, 4, 4, requestId),
+    store.reserveModelCalls(scope, 4, 4, randomUUID()),
+  ]), [4, 0]);
+  assert.equal(await store.settleModelCalls(scope, 3, 1, requestId), false);
+  assert.equal(await store.settleModelCalls(scope, 4, 1, requestId), true);
+  assert.equal(await store.settleModelCalls(scope, 4, 1, requestId), false);
+  assert.equal(await store.reserveModelCalls(scope, 4, 4, randomUUID()), 3);
+  const patch = { version: 1, baseRevision: 0, id: randomUUID(), operation: "REPLACE",
+    slots: { topic: "shopping", selectedProductId: "fixture-tee" } };
+  assert.equal(await store.applyV2Patch(scope, patch), "APPLIED");
+  assert.equal(await store.applyV2Patch(scope, patch), "DUPLICATE");
+  assert.equal(await store.applyV2Patch(scope, { ...patch, id: randomUUID() }), "STALE");
+  assert.equal((await store.readSession(collision)).blocked, true);
+  await store.revokeSession(collision, Date.now() + 60_000);
+  assert.equal((await store.readSession(scope)).state.v2Memory.slots.selectedProductId, "fixture-tee");
+  await store.rotateEpoch(scope.ownerId);
+  assert.equal(await store.applyV2Patch(scope, { ...patch, baseRevision: 1 }), "STALE");
+  assert.equal((await store.readSession(scope)).blocked, true);
+
+  const guest = { sessionId: "guest:fixture", ownerId: null, sessionEpoch: 0 };
+  assert.equal(await store.applyV2Patch(guest, patch), "APPLIED");
+  await store.revokeSession(guest, Date.now() + 60_000);
+  assert.equal(await store.applyV2Patch(guest, patch), "STALE");
+  assert.equal((await store.readSession(guest)).blocked, true);
+});
 
 async function withChatServer(assistantHandler, run, { injectUser = null } = {}) {
   const originalFetch = globalThis.fetch;

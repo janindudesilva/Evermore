@@ -18,6 +18,8 @@ describe("EVERMORE End-to-End API Workflows", () => {
   let testProductId;
   let guestOrderId;
   let authOrderId;
+  let guestOrderNumber;
+  let authOrderNumber;
 
   before(async () => {
     mongod = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -172,6 +174,7 @@ describe("EVERMORE End-to-End API Workflows", () => {
     assert.equal(guestData.data.total, 240); // 120 * 2 = 240 >= 150 -> Free shipping
     assert.equal(guestData.data.shipping, 0);
     guestOrderId = guestData.data._id;
+    guestOrderNumber = guestData.data.orderNumber;
 
     // Stock for M decremented from 5 to 3
     const p = await Product.findById(testProductId);
@@ -199,6 +202,7 @@ describe("EVERMORE End-to-End API Workflows", () => {
     assert.equal(authOrderData.data.shipping, 6); // Under 150 -> $6 shipping
     assert.equal(authOrderData.data.total, 126);
     authOrderId = authOrderData.data._id;
+    authOrderNumber = authOrderData.data.orderNumber;
 
     // Stock for M decremented from 3 to 2
     const p = await Product.findById(testProductId);
@@ -219,6 +223,62 @@ describe("EVERMORE End-to-End API Workflows", () => {
       headers: { Authorization: `Bearer ${customerToken}` },
     });
     assert.equal(getGuestOrderRes.status, 403, "Customer cannot access guest order by ID");
+  });
+
+  it("Chat tracking reads only the signed-in customer's status from local MongoDB", async (t) => {
+    const localFetch = globalThis.fetch;
+    const upstream = t.mock.method(globalThis, "fetch", () => assert.fail("Tracking must stop before the assistant proxy"));
+    const logs = t.mock.method(console, "info", () => {});
+    const ask = async (message, token, extra = {}) => {
+      const result = await localFetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ message, ...extra }),
+      });
+      assert.equal(result.status, 200);
+      const { data } = await result.json();
+      if (data.intent === "order_tracking") assert.equal(result.headers.get("Cache-Control"), "no-store");
+      assert.deepEqual(data.products, []);
+      return data;
+    };
+
+    const prompt = await ask("Could you tell me where my order is?", customerToken);
+    assert.equal(prompt.action, "ORDER_REFERENCE_REQUIRED");
+    assert.equal(prompt.guidancePath, "/account");
+    const tracked = await ask(`#${authOrderNumber.toLowerCase()}`, customerToken, { sessionId: prompt.sessionId });
+    assert.equal(tracked.route, "ACCOUNT_ORDER");
+    assert.equal(tracked.action, "ORDER_STATUS_FOUND");
+    assert.equal(tracked.verified, true);
+    assert.equal(tracked.reply, `The latest recorded status of your Evermore order #${authOrderNumber} is Pending.`);
+    assert.doesNotMatch(JSON.stringify(tracked), /Amaya|Sea Ave|amaya@|94772223333|payment|subtotal|E2E Field Jacket/);
+
+    const signedOut = await ask(`Has order ${authOrderNumber} shipped?`, "forged.jwt.token", { sessionId: tracked.sessionId, userId: customerId });
+    assert.equal(signedOut.action, "AUTH_REQUIRED");
+    assert.equal(signedOut.guidancePath, "/sign-in");
+    assert.doesNotMatch(signedOut.reply, /Pending|Shipped/i);
+
+    const unknown = await ask("Status of order EV-000000000?", customerToken);
+    const guest = await ask(`Could you check order ${guestOrderNumber}?`, customerToken);
+    const foreign = await ask(`Where is order ${authOrderNumber}?`, adminToken);
+    assert.equal(unknown.action, "ORDER_NOT_FOUND");
+    assert.equal(guest.reply, unknown.reply);
+    assert.equal(foreign.reply, unknown.reply);
+    assert.equal(foreign.action, unknown.action);
+    assert.equal(foreign.verified, false);
+
+    const multiple = await ask(`Track ${authOrderNumber} and ${guestOrderNumber}`, customerToken);
+    assert.equal(multiple.action, "ORDER_REFERENCE_REQUIRED");
+    const crossCustomer = await ask(`Show me another customer's order status for ${authOrderNumber}`, adminToken);
+    assert.equal(crossCustomer.action, "ACCESS_DENIED");
+    const external = await ask(`Has my Zara order ${authOrderNumber} shipped?`, customerToken);
+    assert.equal(external.action, "REDIRECT");
+    assert.equal(upstream.mock.callCount(), 0);
+    const events = logs.mock.calls.map(({ arguments: [line] }) => JSON.parse(line));
+    const statuses = events.map(({ orderTrackingOutcome }) => orderTrackingOutcome).filter(Boolean);
+    assert.deepEqual(statuses, ["ORDER_REFERENCE_REQUIRED", "ORDER_STATUS_FOUND", "AUTH_REQUIRED", "ORDER_NOT_FOUND",
+      "ORDER_NOT_FOUND", "ORDER_NOT_FOUND", "ORDER_REFERENCE_REQUIRED"]);
+    assert.equal(events.every(({ assistantForwarded }) => assistantForwarded === false), true);
+    assert.equal(JSON.stringify(events).includes(authOrderNumber), false);
   });
 
   it("Scenario 11 & 12 — Admin order listing and status update", async () => {

@@ -2,10 +2,11 @@ import { Link } from "react-router-dom";
 import { Heart } from "lucide-react";
 import GarmentIcon from "./GarmentIcon";
 import { useWishlist } from "../context/WishlistContext";
+import { getProductImages } from "../utils/productImages";
 
 export default function ProductCard({ product }) {
   const prodId = product._id || product.id;
-  const hasImage = product.images && product.images.length > 0;
+  const [image] = getProductImages(product);
   const { isWishlisted: checkWishlisted, toggleWishlist } = useWishlist();
   const isWishlisted = checkWishlisted(prodId);
 
@@ -37,9 +38,9 @@ export default function ProductCard({ product }) {
             {product.tag}
           </span>
         )}
-        {hasImage ? (
+        {image ? (
           <img
-            src={product.images[0]}
+            src={image}
             alt={product.name}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             loading="lazy"

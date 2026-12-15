@@ -12,6 +12,8 @@ const tempRoot = resolve('node_modules');
 const profile = await mkdtemp(join(tempRoot, 'chat-widget-chrome-'));
 const requests = [];
 const details = [];
+const detailPlan = [];
+const apiWrites = [];
 const healthRequests = [];
 const healthPlan = [];
 const screenshots = process.env.CHAT_WIDGET_SCREENSHOTS;
@@ -33,10 +35,33 @@ function json(response, status, body) {
 }
 
 function fixture(message, attempt) {
-  const product = { route: 'PRODUCT', verified: true, action: 'FOUND' };
+  const product = { route: 'PRODUCT', verified: true, action: 'FOUND', verification: {
+    version: 1, eligible: true, catalogueFactsVerified: true, hardConstraints: 'PASS',
+    operationComplete: true, evidenceAvailable: true,
+  } };
+  const v2 = (state, extras = {}) => ({ ...product, presentation: { version: 2, state, ...extras } });
   switch (message) {
+    case 'Show the verified V2 shirt':
+      return { ...v2('MATCHES'), reply: 'Verified catalogue match.', products: [{ ...items[0], url: '/product/oxford-shirt' }] };
+    case 'Show a card with the wrong V2 link':
+      return { ...v2('MATCHES'), reply: 'This card has the wrong link.', products: [items[0]] };
+    case 'Show an unknown V2 presentation':
+      return { ...v2('MATCHES'), presentation: { version: 3, state: 'MATCHES' }, reply: 'This format is unknown.',
+        products: [{ ...items[0], url: '/product/oxford-shirt' }] };
+    case 'Show the partial V2 reply':
+      return { ...v2('PARTIAL', { retryable: true, policyVerified: true }), verified: false, reply: 'You have 30 days to request a return. The catalogue check is incomplete.', products: items };
+    case 'Show the empty V2 reply':
+      return { ...v2('EMPTY'), action: 'NO_MATCHES', reply: 'No catalogue matches.', products: [] };
+    case 'Show me the rejected result':
+      return { ...product, verification: { ...product.verification, hardConstraints: 'FAIL', eligible: false },
+        reply: 'These results did not satisfy the constraints.', products: [items[0]] };
     case 'What items do you have in stock?':
+    case 'Show me T-shirts':
       return { ...product, reply: 'Here are the matching products.', products: [items[0], items[0], { id: '../contact', name: 'Invalid product' }] };
+    case 'Can I exchange a size?':
+      return { reply: 'Size exchanges use the store exchange policy.', route: 'POLICY', verified: true };
+    case 'How long does delivery take?':
+      return { reply: 'Here is the store delivery estimate.', route: 'POLICY', verified: true };
     case 'Compare them':
       return { ...product, reply: 'Here is the comparison.', intent: 'comparison', products: items };
     case 'And in XL?':
@@ -56,7 +81,7 @@ function fixture(message, attempt) {
     case 'Do you ship to the moon?':
       return { route: 'POLICY', reply: 'I don’t have confirmed shipping information for that destination.', verified: false };
     case 'Track my order':
-      return { reply: 'Please sign in to view your orders.', route: 'ACCOUNT_ORDER', requiresAuth: true, verified: true };
+      return { reply: 'Please sign in to view your orders.', route: 'ACCOUNT_ORDER', intent: 'order_tracking', requiresAuth: true, verified: true };
     case 'Check the Field Jacket':
       return attempt === 1
         ? { reply: 'Assistant fallback response.', route: 'UNCLEAR', intent: 'service_offline', action: 'BACKEND_UNAVAILABLE', verified: false }
@@ -83,6 +108,7 @@ try {
       configureServer(server) {
         server.middlewares.use(async (request, response, next) => {
           if (!request.url.startsWith('/api/')) return next();
+          if (request.method !== 'GET' && !['/api/chat', '/api/chat/rotate'].includes(request.url)) apiWrites.push(request.url);
           if (request.url === '/api/chat/health') {
             const probe = { closed: false };
             healthRequests.push(probe);
@@ -95,7 +121,9 @@ try {
             const id = request.url.split('/').at(-1);
             details.push(id);
             const item = items.find((product) => product.id === id);
-            return json(response, item ? 200 : 404, { success: Boolean(item), data: item && { ...item, _id: item.id, images: [`/${item.image.replace(/^\//, '')}`] } });
+            const overrides = await detailPlan.shift();
+            if (!response.destroyed) json(response, item ? 200 : 404, { success: Boolean(item), data: item && { ...item, _id: item.id, images: [`/${item.image.replace(/^\//, '')}`], ...overrides } });
+            return;
           }
           if (!['/api/chat', '/api/chat/rotate'].includes(request.url)) return json(response, 200, { success: true, data: [] });
           const chunks = [];
@@ -233,10 +261,10 @@ try {
   await cdp('Runtime.enable');
   const navigation = await cdp('Page.navigate', { url: `${origin}/contact` });
   assert.equal(navigation.errorText, undefined);
-  await wait('!!document.querySelector("button[aria-controls=evermore-chat]")');
+  await wait('!!document.querySelector("button[aria-controls=evermore-chat]:not(footer button)")');
   await evaluate(availabilityClock);
   assert.equal(healthRequests.length, 0);
-  assert.equal(await evaluate('Boolean(document.querySelector("button[aria-controls=evermore-chat] [role=img]"))'), false);
+  assert.equal(await evaluate('Boolean(document.querySelector("button[aria-controls=evermore-chat]:not(footer button) [role=img]"))'), false);
   const firstProbe = Promise.withResolvers();
   healthPlan.push(firstProbe.promise);
   await click('Ask Evermore AI');
@@ -252,14 +280,19 @@ try {
   firstProbe.resolve(true);
   await healthStatus('Online');
   await shot('mobile-online');
+  await has('Hi! I can help you find an item, check your size, or answer questions about delivery and returns.');
+  assert.deepEqual(await evaluate(`[...${log}.querySelectorAll('[aria-label="Suggested topics"] button')].map(button => button.textContent.trim())`),
+    ['Show me T-shirts', 'Can I exchange a size?', 'How long does delivery take?']);
   assert.equal(await evaluate('document.activeElement.tagName'), 'INPUT');
   await key('Tab', 'Tab');
   assert.equal(await evaluate('!!document.activeElement.closest("dialog")'), true);
   await key('Escape', 'Escape');
   await wait('!document.querySelector("dialog").open && document.activeElement.getAttribute("aria-controls") === "evermore-chat"');
   await key('Enter', 'Enter');
-  await click('Check availability');
+  await click('Show me T-shirts');
   await has('Assistant is typing');
+  assert.equal(await evaluate(`!!${log}.querySelector('[aria-label="Suggested topics"]')`), false);
+  assert.equal(await evaluate('document.activeElement.tagName'), 'INPUT');
   await has('Catalogue Verified');
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href="/product/oxford-shirt"]').length`), 1);
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 1);
@@ -278,6 +311,10 @@ try {
   await metrics(1366, 768);
   await assertFits();
   await wait(`getComputedStyle([...${log}.querySelectorAll('ul')].at(-1)).gridTemplateColumns.split(' ').length === 2`);
+  await send('Show me the rejected result');
+  await has('These results did not satisfy the constraints.');
+  assert.equal(await replyHasBadge('These results did not satisfy the constraints.', 'Catalogue Verified'), false);
+  assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 3);
   await send('And in XL?');
   await has('Inventory is temporarily unavailable.');
   await healthStatus('Online');
@@ -321,8 +358,9 @@ try {
   await click('Retry reset');
   await has('Conversation reset.');
   assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), 0);
-  await click('Check availability');
+  await click('Show me T-shirts');
   await has('Catalogue Verified');
+  assert.equal(requests[0].message, 'Show me T-shirts');
   assert.equal(requests[0].sessionId, undefined);
   assert.ok(requests.slice(1, -1).every((request) => request.sessionId === 'original'));
   assert.equal(requests.at(-1).sessionId, 'rotated');
@@ -330,11 +368,30 @@ try {
   await wait('location.pathname === "/product/oxford-shirt" && !document.querySelector("dialog").open');
   await waitFor(() => details.includes('oxford-shirt'), 'product detail API request');
 
+  const productCart = `[...document.querySelectorAll('main button')].find(button => button.textContent.startsWith('Add to Cart'))`;
+  for (const [width, height] of [[320, 570], [1366, 768]]) {
+    await metrics(width, height, width < 640);
+    await wait(`!!${productCart}`);
+    await evaluate(`(() => {
+      const rect = (${productCart}).getBoundingClientRect();
+      window.scrollBy(0, rect.top + rect.height / 2 - (innerHeight - 38));
+    })()`);
+    await wait(`(() => {
+      const button = ${productCart};
+      const control = button.getBoundingClientRect();
+      const launcher = document.querySelector('button[aria-controls=evermore-chat]:not(footer button)').getBoundingClientRect();
+      const clear = launcher.right <= control.left || launcher.left >= control.right ||
+        launcher.bottom <= control.top || launcher.top >= control.bottom;
+      return clear && launcher.height >= 44 && launcher.top >= 0 && launcher.right <= innerWidth &&
+        button.contains(document.elementFromPoint(control.left + control.width / 2, control.top + control.height / 2));
+    })()`);
+  }
+
   const beforeClosePoll = healthRequests.length;
   await advance(61_000);
   await delay(80);
   assert.equal(healthRequests.length, beforeClosePoll);
-  assert.equal(await evaluate('Boolean(document.querySelector("button[aria-controls=evermore-chat] [role=img]"))'), false);
+  assert.equal(await evaluate('Boolean(document.querySelector("button[aria-controls=evermore-chat]:not(footer button) [role=img]"))'), false);
 
   function runBackoff(outcomes) {
     const start = healthRequests.length;
@@ -462,7 +519,121 @@ try {
   await key('Tab', 'Tab');
   await waitFor(() => healthRequests.length === beforeIdle + 1, 'polling to resume on widget interaction');
   await healthStatus('Online');
+  const priorCards = await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`);
+  assert.equal(await evaluate(`${log}.innerText.includes('Add to cart')`), false);
+  await send('Show the verified V2 shirt');
+  await has('Verified catalogue match.');
+  assert.equal(await replyHasBadge('Verified catalogue match.', 'Catalogue Verified'), true);
+  for (const [message, reply] of [['Show a card with the wrong V2 link', 'This card has the wrong link.'],
+    ['Show an unknown V2 presentation', 'This format is unknown.']]) {
+    await send(message);
+    await has(reply);
+    assert.equal(await replyHasBadge(reply, 'Catalogue Verified'), false);
+  }
+  await send('Show the partial V2 reply');
+  await has('Catalogue check incomplete');
+  await healthStatus('Online');
+  assert.equal(await replyHasBadge('You have 30 days to request a return. The catalogue check is incomplete.', 'Store Information'), true);
+  await send('Show the empty V2 reply');
+  await has('No catalogue matches.');
+  assert.equal(await replyHasBadge('No catalogue matches.', 'Catalogue Verified'), true);
+  assert.equal(await evaluate(`${log}.querySelectorAll('a[href^="/product/"]').length`), priorCards + 1);
+  const cart = 'JSON.parse(localStorage.getItem("evermore_cart") || "[]")';
+  const selectSize = (size) => evaluate(`(() => {
+    const select = ${log}.querySelector('select');
+    select.value = ${JSON.stringify(size)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const noCartWrites = async () => assert.deepEqual(await evaluate(cart), []);
+  const chatCount = requests.length;
+  await noCartWrites();
+  await metrics(320, 570, true);
+  await click('Add to cart');
+  await has('Choose a size');
+  await assertFits();
+  assert.deepEqual(await evaluate(`[...${log}.querySelector('select').options].map(o => o.value)`), ['', 'M']);
+  assert.equal(await evaluate(`[...${log}.querySelectorAll('button')].find(b => b.textContent === 'Confirm add to cart').disabled`), true);
+  await selectSize('M');
+  await click('Cancel');
+  await noCartWrites();
+
+  await click('Add to cart');
+  await has('Choose a size');
+  await selectSize('M');
+  detailPlan.push({ stock: { M: 0, XL: 0 } });
+  await click('Confirm add to cart');
+  await has('This item has no sizes available');
+  await noCartWrites();
+
+  await click('Add to cart');
+  await has('Choose a size');
+  await selectSize('M');
+  detailPlan.push({ _id: 'different-product' });
+  await click('Confirm add to cart');
+  await has('details couldn’t be verified');
+  await noCartWrites();
+
+  await click('Add to cart');
+  await has('Choose a size');
+  await selectSize('M');
+  const pendingConfirmation = Promise.withResolvers();
+  detailPlan.push(pendingConfirmation.promise);
+  const beforeCancelled = details.length;
+  await click('Confirm add to cart');
+  await waitFor(() => details.length === beforeCancelled + 1, 'pending cart confirmation');
+  await click('Close assistant');
+  pendingConfirmation.resolve({});
+  await wait('!document.querySelector("dialog").open');
+  await click('Ask Evermore AI');
+  await noCartWrites();
+
+  await click('Add to cart');
+  await has('Choose a size');
+  await selectSize('M');
+  detailPlan.push({ price: 82, stock: { M: 1, XL: 0 } });
+  await click('Confirm add to cart');
+  await has('Review the item before confirming again');
+  await has('$82.00');
+  await noCartWrites();
+  detailPlan.push({ price: 82, stock: { M: 1, XL: 0 } });
+  const beforeAdd = details.length;
+  await evaluate(`(() => {
+    const button = [...${log}.querySelectorAll('button')].find(b => b.textContent === 'Confirm add to cart');
+    button.click();
+    button.click();
+  })()`);
+  await has('Added 1 Oxford Shirt, size M, to your cart.');
+  await wait(`${cart}.length === 1`);
+  assert.equal(details.length, beforeAdd + 1);
+  assert.deepEqual(await evaluate(`${cart}.map(({ id, size, qty, price }) => ({ id, size, qty, price }))`),
+    [{ id: 'oxford-shirt', size: 'M', qty: 1, price: 82 }]);
+
+  detailPlan.push({ price: 82 }, { price: 82, stock: { M: 1, XL: 0 } });
+  await click('Add to cart');
+  await has('Choose a size');
+  await selectSize('M');
+  await click('Confirm add to cart');
+  await has('Your cart already contains the available quantity');
+  assert.equal(await evaluate(`${cart}[0].qty`), 1);
+  assert.equal(requests.length, chatCount);
+  assert.deepEqual(apiWrites, []);
+  await evaluate(`${log}.querySelector('a[href="/cart"]').click()`);
+  await wait('location.pathname === "/cart" && !document.querySelector("dialog").open');
+  for (const [starter, reply] of [
+    ['Can I exchange a size?', 'Size exchanges use the store exchange policy.'],
+    ['How long does delivery take?', 'Here is the store delivery estimate.'],
+  ]) {
+    await cdp('Page.navigate', { url: `${origin}/contact` });
+    await wait('location.pathname === "/contact" && !!document.querySelector("button[aria-controls=evermore-chat]:not(footer button)")');
+    await click('Ask Evermore AI');
+    await healthStatus('Online');
+    await click(starter);
+    await has(reply);
+    assert.equal(requests.at(-1).message, starter);
+    assert.equal(await evaluate(`!!${log}.querySelector('[aria-label="Suggested topics"]')`), false);
+  }
   console.log('Chat widget passed in headless Chrome at 320, 375, 390, 768, 1366, and 1920px. Availability, recovery, and stale-response checks passed.');
+  console.log('Confirmed cart actions passed with mocked product details, including cancellation, repricing, duplicate clicks, and changed stock.');
 } finally {
   socket?.close();
   if (browser?.pid && browser.exitCode === null) {

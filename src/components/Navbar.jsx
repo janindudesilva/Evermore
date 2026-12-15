@@ -18,6 +18,8 @@ export default function Navbar() {
   const navigate = useNavigate();
   const { count } = useCart();
   const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const visibleLinks = isAdmin ? [...links, { to: "/admin", label: "Store Management" }] : links;
   const { wishlistCount } = useWishlist();
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -76,11 +78,11 @@ export default function Navbar() {
 
           {/* Desktop Navigation */}
           <nav className="hidden md:flex items-center gap-1 bg-card border border-line rounded-full px-1.5 py-1.5">
-            {links.map((l) => (
+            {visibleLinks.map((l) => (
               <NavLink
                 key={l.to}
                 to={l.to}
-                end={l.to === "/"}
+                end={l.to === "/" || l.to === "/admin"}
                 className={({ isActive }) =>
                   `px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
                     isActive ? "bg-moss text-paper" : "text-ink-soft hover:text-moss"
@@ -108,10 +110,10 @@ export default function Navbar() {
 
             {/* Account / Sign-in */}
             <Link
-              to={user ? (user.role === "admin" ? "/admin" : "/account") : "/sign-in"}
+              to={isAdmin ? "/admin/profile" : user ? "/account" : "/sign-in"}
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center hover:bg-card border border-transparent hover:border-line transition-colors text-ink"
               title={user ? user.name : "Sign in"}
-              aria-label="User account"
+              aria-label={isAdmin ? "Admin profile" : user ? "User account" : "Sign in"}
             >
               <User size={17} strokeWidth={1.75} />
             </Link>
@@ -204,11 +206,11 @@ export default function Navbar() {
         {/* Mobile Drawer Menu */}
         {menuOpen && (
           <nav className="md:hidden border-t border-line bg-paper px-6 py-4 space-y-2 animate-in slide-in-from-top duration-200">
-            {links.map((l) => (
+            {visibleLinks.map((l) => (
               <NavLink
                 key={l.to}
                 to={l.to}
-                end={l.to === "/"}
+                end={l.to === "/" || l.to === "/admin"}
                 onClick={() => setMenuOpen(false)}
                 className={({ isActive }) =>
                   `block px-4 py-2.5 rounded-xl text-base font-medium transition-colors ${

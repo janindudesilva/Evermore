@@ -1,5 +1,6 @@
 import Product from "../models/Product.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
+import { saveWithProductImages } from "../services/productImages.js";
 
 const ALLOWED_PRODUCT_FIELDS = [
   "name",
@@ -124,11 +125,15 @@ export async function createProduct(req, res) {
     }
     payload.stock = sanitizedStock;
 
-    const product = await Product.create(payload);
+    const product = await saveWithProductImages(req.productImageUpdate, [], payload, async (session) => {
+      if (!session) return Product.create(payload);
+      const [created] = await Product.create([payload], { session });
+      return created;
+    });
     return ApiResponse.success(res, "Product created successfully", product, 201);
   } catch (err) {
     console.error("Create product error:", err.message || "Failed to create product");
-    return ApiResponse.error(res, err.message || "Failed to create product", 400);
+    return ApiResponse.error(res, err.message || "Failed to create product", err.status || 400);
   }
 }
 
@@ -199,15 +204,22 @@ export async function updateProduct(req, res) {
       payload.stock = sanitizedStock;
     }
 
-    const product = await Product.findByIdAndUpdate(req.params.id, payload, {
-      returnDocument: "after",
-      runValidators: true,
+    const existingImages = existing.images ?? [];
+    const product = await saveWithProductImages(req.productImageUpdate, existingImages, payload, async (session) => {
+      const options = { returnDocument: "after", runValidators: true, ...(session && { session }) };
+      if (!req.productImageUpdate || !Object.hasOwn(payload, "images")) {
+        return Product.findByIdAndUpdate(req.params.id, payload, options);
+      }
+      const currentImages = existingImages.length ? existingImages : { $in: [[], null] };
+      const updated = await Product.findOneAndUpdate({ _id: req.params.id, images: currentImages }, payload, options);
+      if (!updated) throw Object.assign(new Error("The product images changed. Reopen the product and try again."), { status: 409 });
+      return updated;
     });
 
     return ApiResponse.success(res, "Product updated successfully", product);
   } catch (err) {
     console.error("Update product error:", err.message || "Failed to update product");
-    return ApiResponse.error(res, err.message || "Failed to update product", 400);
+    return ApiResponse.error(res, err.message || "Failed to update product", err.status || 400);
   }
 }
 

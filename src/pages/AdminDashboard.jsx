@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import {
   Plus,
   Package,
@@ -9,18 +9,19 @@ import {
   Edit2,
   AlertCircle,
   X,
-  Image,
   RefreshCw,
   MessageSquare,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import GarmentIcon from "../components/GarmentIcon";
+import ProductImagePicker from "../components/ProductImagePicker";
 import { getProductsApi, fetchJson } from "../utils/api";
+import { getProductImages, saveProductWithUploads } from "../utils/productImages";
 
 const ALL_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
 
 export default function AdminDashboard() {
-  const { user, authFetch } = useAuth();
+  const { user, loading: authLoading, authFetch } = useAuth();
   const [tab, setTab] = useState("products"); // "products" | "orders" | "inquiries"
 
   // Products state & pagination (Task C)
@@ -56,11 +57,15 @@ export default function AdminDashboard() {
     type: "tee",
     color: "#1C1B19",
     description: "",
-    images: "",
+    images: [],
     sizes: [],
     stock: {},
   });
   const [saving, setSaving] = useState(false);
+  const [selectedImages, setSelectedImages] = useState([]);
+  const [removedImages, setRemovedImages] = useState([]);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [saveError, setSaveError] = useState(null);
   const [updatingOrderId, setUpdatingOrderId] = useState(null);
 
   const fetchItems = useCallback(async (page = productsPage) => {
@@ -155,6 +160,9 @@ export default function AdminDashboard() {
 
   const resetForm = () => {
     setEditingId(null);
+    setSelectedImages([]);
+    setRemovedImages([]);
+    setSaveError(null);
     setForm({
       name: "",
       price: "",
@@ -162,7 +170,7 @@ export default function AdminDashboard() {
       type: "tee",
       color: "#1C1B19",
       description: "",
-      images: "",
+      images: [],
       sizes: [],
       stock: {},
     });
@@ -171,6 +179,9 @@ export default function AdminDashboard() {
   const startEdit = (product) => {
     const prodId = product._id || product.id;
     setEditingId(prodId);
+    setSelectedImages([]);
+    setRemovedImages([]);
+    setSaveError(null);
 
     const productSizes = Array.isArray(product.sizes) ? product.sizes : [];
     const rawStock = product.stock instanceof Map
@@ -189,7 +200,7 @@ export default function AdminDashboard() {
       type: product.type || "tee",
       color: product.color || "#1C1B19",
       description: product.description || "",
-      images: (product.images || []).join("\n"),
+      images: product.images || [],
       sizes: productSizes,
       stock: stockMap,
     });
@@ -227,22 +238,19 @@ export default function AdminDashboard() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaveError(null);
     if (!form.name.trim() || !form.price) {
-      alert("Name and Price are required.");
+      setSaveError("Name and price are required.");
       return;
     }
     if (form.sizes.length === 0) {
-      alert("Please select at least one available clothing size.");
+      setSaveError("Please select at least one available clothing size.");
       return;
     }
 
     try {
       setSaving(true);
-      const imageUrls = form.images
-        .split("\n")
-        .map((u) => u.trim())
-        .filter((u) => u.length > 0);
-
       const stockPayload = {};
       for (const size of form.sizes) {
         const val = form.stock[size];
@@ -254,7 +262,7 @@ export default function AdminDashboard() {
           Number(val) < 0 ||
           !Number.isInteger(Number(val))
         ) {
-          alert(`Please enter a valid non-negative integer stock quantity for size ${size}.`);
+          setSaveError(`Please enter a valid non-negative integer stock quantity for size ${size}.`);
           return;
         }
         stockPayload[size] = Number(val);
@@ -268,40 +276,26 @@ export default function AdminDashboard() {
         color: form.color,
         price: Number(form.price),
         description: form.description || `${form.name} in ${form.category}`,
-        images: imageUrls,
         sizes: form.sizes,
         stock: stockPayload,
       };
 
-      if (editingId) {
-        const res = await fetchJson(`/api/products/${editingId}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
+      const endpoint = editingId ? `/api/products/${editingId}` : "/api/products";
+      const method = editingId ? "PUT" : "POST";
+      const imageChanges = selectedImages.length > 0 || removedImages.length > 0;
+      if (selectedImages.length) setUploadProgress(0);
+      const res = imageChanges
+        ? await saveProductWithUploads(endpoint, method, { ...payload, removedImages }, selectedImages, setUploadProgress)
+        : await fetchJson(endpoint, { method, body: JSON.stringify(payload) });
 
-        if (res.success && res.data) {
-          await fetchItems(productsPage);
-          resetForm();
-        } else {
-          throw new Error(res.message || "Failed to update product.");
-        }
-      } else {
-        const res = await fetchJson("/api/products", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-
-        if (res.success && res.data) {
-          await fetchItems(1);
-          resetForm();
-        } else {
-          throw new Error(res.message || "Failed to create product.");
-        }
-      }
+      if (!res.success || !res.data) throw new Error(res.message || "Failed to save product.");
+      setUploadProgress(null);
+      await fetchItems(editingId ? productsPage : 1);
+      resetForm();
     } catch (err) {
-      console.error("Save product error:", err);
-      alert(err.message || "Failed to save product to database.");
+      setSaveError(err.message || "Failed to save product.");
     } finally {
+      setUploadProgress(null);
       setSaving(false);
     }
   };
@@ -379,6 +373,7 @@ export default function AdminDashboard() {
     }
   };
 
+  if (authLoading) return <p className="p-6 text-ink-soft" role="status">Loading store management…</p>;
   if (!user || user.role !== "admin") {
     return <Navigate to="/sign-in" replace />;
   }
@@ -390,6 +385,7 @@ export default function AdminDashboard() {
           <p className="font-mono-label text-xs uppercase text-muted mb-1">Admin Panel</p>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold">Store Management</h1>
         </div>
+        <Link to="/admin/profile" className="rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-gold">Admin Profile</Link>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
@@ -442,13 +438,13 @@ export default function AdminDashboard() {
                 <div className="divide-y divide-line">
                   {items.map((p) => {
                     const prodId = p._id || p.id;
-                    const hasImage = p.images && p.images.length > 0;
+                    const [image] = getProductImages(p);
                     return (
                       <div key={prodId} className="p-4 flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
                           <div className="w-12 h-12 rounded-xl bg-paper border border-line flex items-center justify-center overflow-hidden shrink-0">
-                            {hasImage ? (
-                              <img src={p.images[0]} alt={p.name} className="w-full h-full object-cover" />
+                            {image ? (
+                              <img src={image} alt={p.name} className="w-full h-full object-cover" />
                             ) : (
                               <GarmentIcon type={p.type || "jacket"} color={p.color || "#1C1B19"} className="w-8 h-8" />
                             )}
@@ -463,6 +459,7 @@ export default function AdminDashboard() {
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => startEdit(p)}
+                            disabled={saving}
                             className="p-1.5 rounded-lg border border-line text-ink-soft hover:text-ink hover:border-gold transition-colors"
                             title="Edit Product"
                           >
@@ -470,6 +467,7 @@ export default function AdminDashboard() {
                           </button>
                           <button
                             onClick={() => removeItem(prodId)}
+                            disabled={saving}
                             className="p-1.5 rounded-lg border border-line text-ink-soft hover:text-wine hover:border-wine/50 transition-colors"
                             title="Deactivate Product"
                           >
@@ -500,13 +498,14 @@ export default function AdminDashboard() {
                 {editingId ? "Edit Garment" : "Add New Garment"}
               </h3>
               {editingId && (
-                <button onClick={resetForm} className="text-xs text-muted hover:text-ink flex items-center gap-1">
+                <button onClick={resetForm} disabled={saving} className="text-xs text-muted hover:text-ink flex items-center gap-1">
                   <X size={12} /> Cancel
                 </button>
               )}
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+            <form onSubmit={handleSubmit}>
+              <fieldset disabled={saving} className="space-y-3.5">
               <Field
                 label="Garment Name"
                 value={form.name}
@@ -609,18 +608,16 @@ export default function AdminDashboard() {
                 />
               </label>
 
-              <label className="block">
-                <span className="text-xs font-medium mb-1 flex items-center gap-1.5">
-                  <Image size={13} className="text-gold" /> Image URLs
-                </span>
-                <textarea
-                  value={form.images}
-                  onChange={(e) => setForm({ ...form, images: e.target.value })}
-                  placeholder="https://example.com/item.jpg"
-                  rows={2}
-                  className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-xs font-mono"
-                />
-              </label>
+              <ProductImagePicker key={editingId ?? "new"} existing={form.images.filter((image) => !removedImages.includes(image))}
+                files={selectedImages} onFilesChange={setSelectedImages} onRemoveExisting={(image) => setRemovedImages([...removedImages, image])} />
+
+              {uploadProgress !== null && (
+                <div className="space-y-1 text-xs text-ink-soft">
+                  <progress aria-label="Image upload progress" value={uploadProgress} max={100} className="w-full accent-moss" />
+                  <p role="status">{uploadProgress === 100 ? "Processing images and saving product…" : `Uploading images… ${uploadProgress}%`}</p>
+                </div>
+              )}
+              {saveError && <p role="alert" className="text-xs text-wine">{saveError}</p>}
 
               <button
                 disabled={saving}
@@ -628,6 +625,7 @@ export default function AdminDashboard() {
               >
                 {saving ? "Saving to Database..." : editingId ? "Update Product" : "Create Product"}
               </button>
+              </fieldset>
             </form>
           </div>
         </div>

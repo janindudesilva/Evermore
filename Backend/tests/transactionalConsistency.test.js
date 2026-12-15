@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
-import { MongoServerError } from "mongodb";
 import Product from "../models/Product.js";
 import Order from "../models/Order.js";
 import User from "../models/User.js";
@@ -405,7 +404,8 @@ test("ACID Test 8 — The transaction is retried after a transient failure", asy
       attempts++;
       if (attempts === 1) {
         // Simulate a transient write conflict / TransientTransactionError on attempt 1
-        const transientError = new MongoServerError({ message: "Write conflict on document" });
+        // Use the same driver class as the ClientSession so withTransaction can inspect the label.
+        const transientError = new mongoose.mongo.MongoServerError({ message: "Write conflict on document" });
         transientError.addErrorLabel("TransientTransactionError");
         throw transientError;
       }

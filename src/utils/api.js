@@ -108,9 +108,9 @@ export async function getProductsApi(cat = "All", query = "", page = 1, limit = 
  * Fetch a single product by ID from the active database.
  * Throws when not found rather than returning unrelated fallback products.
  */
-export async function getProductByIdApi(id) {
+export async function getProductByIdApi(id, options) {
   if (!id) throw new Error("Product ID is required");
-  const response = await fetchJson(`/api/products/${id}`);
+  const response = await fetchJson(`/api/products/${encodeURIComponent(id)}`, options);
   if (response.data) {
     return response.data;
   }

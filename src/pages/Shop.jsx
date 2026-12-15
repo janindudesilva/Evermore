@@ -3,17 +3,16 @@ import { useSearchParams } from "react-router-dom";
 import { Search, AlertCircle, Package, X } from "lucide-react";
 import ProductCard from "../components/ProductCard";
 import CategoryPills from "../components/CategoryPills";
+import { categories } from "../data/products";
 import { getProductsApi } from "../utils/api";
-
-const categories = ["All", "New Arrivals", "Outerwear", "Essentials", "Featured"];
 
 export default function Shop() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") || "";
+  const urlCategory = searchParams.get("category");
+  const active = categories.includes(urlCategory) ? urlCategory : "All";
 
-  const [active, setActive] = useState("All");
   const [search, setSearch] = useState(urlQuery);
-  const [debouncedSearch, setDebouncedSearch] = useState(urlQuery);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -22,28 +21,32 @@ export default function Shop() {
 
   // Sync state if URL query changes externally (e.g. from Navbar search)
   useEffect(() => {
-    const q = searchParams.get("q") || "";
-    setSearch(q);
-    setDebouncedSearch(q);
-  }, [searchParams]);
+    setSearch(urlQuery);
+  }, [urlQuery]);
 
   // Debounce search input and update URL
   useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === urlQuery) return;
     const handler = setTimeout(() => {
-      setDebouncedSearch(search);
-      const trimmed = search.trim();
-      const currentParam = searchParams.get("q") || "";
-      if (trimmed !== currentParam) {
-        if (trimmed) {
-          setSearchParams({ q: trimmed }, { replace: true });
-        } else if (searchParams.has("q")) {
-          setSearchParams({}, { replace: true });
-        }
-      }
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        if (trimmed) next.set("q", trimmed);
+        else next.delete("q");
+        return next;
+      }, { replace: true });
     }, 300);
 
     return () => clearTimeout(handler);
-  }, [search]);
+  }, [search, urlQuery, setSearchParams]);
+
+  const changeCategory = (category) => {
+    if (category === active) return;
+    const next = new URLSearchParams(searchParams);
+    if (category === "All") next.delete("category");
+    else next.set("category", category);
+    setSearchParams(next);
+  };
 
   // Fetch products with stale-response protection
   useEffect(() => {
@@ -53,7 +56,7 @@ export default function Shop() {
       try {
         setLoading(true);
         setError(null);
-        const data = await getProductsApi(active, debouncedSearch);
+        const data = await getProductsApi(active, urlQuery);
 
         // Ignore stale response if another request has been initiated
         if (currentRequestId === requestIdRef.current) {
@@ -72,13 +75,13 @@ export default function Shop() {
     }
 
     loadProducts();
-  }, [active, debouncedSearch]);
+  }, [active, urlQuery]);
 
   const handleRetry = () => {
     requestIdRef.current++;
     setLoading(true);
     setError(null);
-    getProductsApi(active, debouncedSearch)
+    getProductsApi(active, urlQuery)
       .then((data) => setProducts(data))
       .catch((err) => setError(err.message || "Unable to load product collection."))
       .finally(() => setLoading(false));
@@ -111,7 +114,7 @@ export default function Shop() {
             )}
           </div>
         </div>
-        <CategoryPills categories={categories} active={active} onChange={setActive} />
+        <CategoryPills categories={categories} active={active} onChange={changeCategory} />
       </div>
 
       {!loading && !error && (

@@ -6,10 +6,18 @@ import Product from "../models/Product.js";
 
 const ASSISTANT_URL = "http://assistant.test/chat";
 
-function verifiedInventory(referenceId = "6a86cc3803d64177b7871b76") {
+function verifiedInventory(referenceId = "6a86cc3803d64177b7871b76", quantity = 8) {
   return {
     route: "PRODUCT",
     verified: true,
+    verification: {
+      version: 1, catalogueFactsVerified: true, hardConstraints: "PASS", operationComplete: true,
+      evidenceAvailable: true, eligible: true, operation: "lookup", scope: { hard: {}, currency: "USD" },
+      ...(referenceId === "search_products" ? { facts: [], absence: { status: "NO_MATCHES", complete: true } } : {
+        facts: [{ id: referenceId, name: "Oxford Shirt", price: 78, color: "cream", category: "shirt",
+          sizes: ["XS", "S", "M", "L", "XL"], url: "/products/" + referenceId, stock: { XL: quantity } }],
+      }),
+    },
     evidenceRecords: [{
       type: "inventory",
       source: "evermore_catalogue_tool",
@@ -238,7 +246,7 @@ test("Chat Routes — Second turn with stock 3 shows 3 in reply and card", async
       new Response(
         JSON.stringify({
           reply: "Yes, the Oxford Shirt (cream) is in stock in size XL — 3 left ($78).",
-          ...verifiedInventory(),
+          ...verifiedInventory(undefined, 3),
           products: [
             {
               id: "6a86cc3803d64177b7871b76",
@@ -357,11 +365,13 @@ test("Chat Routes — COLOR_MISMATCH and OUT_OF_STOCK hide product cards", async
     async (_url, options) => {
       const { message } = JSON.parse(options.body);
       if (message.includes("blue")) {
+        const proof = verifiedInventory("oxford-shirt");
+        proof.verification.absence = { status: "COLOR_MISMATCH" };
         return new Response(
           JSON.stringify({
             reply: "Oxford Shirt is offered in cream, not blue.",
-            ...verifiedInventory("oxford-shirt"),
-            products: [{ id: "oxford-shirt", name: "Oxford Shirt", price: 78, color: "cream" }],
+            ...proof,
+            products: [],
             toolCalls: [
               {
                 name: "check_variant_stock",
@@ -373,11 +383,14 @@ test("Chat Routes — COLOR_MISMATCH and OUT_OF_STOCK hide product cards", async
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
+      const proof = verifiedInventory("oxford-shirt");
+      proof.verification.absence = { status: "OUT_OF_STOCK", requestedSize: "XS" };
+      proof.verification.facts[0].stock.XS = 0;
       return new Response(
         JSON.stringify({
           reply: "Oxford Shirt in XS is sold out.",
-          ...verifiedInventory("oxford-shirt"),
-          products: [{ id: "oxford-shirt", name: "Oxford Shirt", price: 78, color: "cream" }],
+          ...proof,
+          products: [],
           toolCalls: [
             {
               name: "check_variant_stock",
