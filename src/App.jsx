@@ -101,6 +101,7 @@ export default function App() {
               <Route path="/register" element={<Register />} />
               <Route path="/contact" element={<Contact />} />
               <Route path="/newsletter/confirm" element={<ConfirmNewsletter />} />
+              <Route path="/newsletter/unsubscribe" element={<ConfirmNewsletter unsubscribe />} />
               <Route path="/about" element={<About />} />
               <Route path="/account" element={<Account />} />
               <Route path="/admin" element={<AdminDashboard />} />

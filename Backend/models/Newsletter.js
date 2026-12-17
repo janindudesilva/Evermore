@@ -34,6 +34,9 @@ const newsletterSchema = new mongoose.Schema(
     confirmationTokenHash: { type: String, select: false, unique: true, sparse: true },
     confirmationExpiresAt: Date,
     lastConfirmationAttemptAt: Date,
+    unsubscribeTokenHash: { type: String, select: false, unique: true, sparse: true },
+    unsubscribeExpiresAt: Date,
+    lastUnsubscribeAttemptAt: Date,
   },
   { timestamps: true }
 );

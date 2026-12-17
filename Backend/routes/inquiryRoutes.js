@@ -3,7 +3,8 @@ import {
   submitContact,
   submitNewsletter,
   confirmNewsletter,
-  unsubscribeNewsletter,
+  requestNewsletterUnsubscribe,
+  confirmNewsletterUnsubscribe,
   getInquiries,
   updateInquiryStatus,
 } from "../controllers/inquiryController.js";
@@ -23,7 +24,8 @@ const confirmationLimiter = createRateLimiter({ max: 30 });
 router.post("/contact", inquiryLimiter, submitContact);
 router.post("/newsletter", inquiryLimiter, submitNewsletter);
 router.post("/newsletter/confirm", confirmationLimiter, confirmNewsletter);
-router.post("/newsletter/unsubscribe", inquiryLimiter, unsubscribeNewsletter);
+router.post("/newsletter/unsubscribe", inquiryLimiter, requestNewsletterUnsubscribe);
+router.post("/newsletter/unsubscribe/confirm", confirmationLimiter, confirmNewsletterUnsubscribe);
 
 // Admin review endpoints
 router.get("/", protect, adminOnly, getInquiries);

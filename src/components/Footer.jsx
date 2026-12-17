@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { AtSign, MessageSquare, CheckCircle2 } from "lucide-react";
 import logo from "../assets/Evermore Logo.jpeg";
 import { SUPPORT_EMAIL } from "../data/support";
-import { submitNewsletterApi, unsubscribeNewsletterApi } from "../utils/api";
+import { submitNewsletterApi, requestNewsletterUnsubscribeApi } from "../utils/api";
 
 const shopLinks = ["New Arrivals", "Essentials", "Outerwear", "Featured"].map((label) => ({
   label,
@@ -47,8 +47,8 @@ export default function Footer({ onOpenChat, chatOpen }) {
         setEmail("");
         setConsent(false);
       } else {
-        const res = await unsubscribeNewsletterApi(email);
-        setMessage(res.message || "You have been unsubscribed from the newsletter.");
+        const res = await requestNewsletterUnsubscribeApi(email);
+        setMessage(res.message);
         setEmail("");
       }
     } catch (err) {
@@ -70,7 +70,7 @@ export default function Footer({ onOpenChat, chatOpen }) {
           <p className="text-ink-soft text-sm sm:text-base mb-7 max-w-lg mx-auto">
             {mode === "subscribe"
               ? "New drops, restocks, and seasonal previews — delivered thoughtfully."
-              : "Enter your email address to remove yourself from our newsletter list."}
+              : "Enter your email address to request an unsubscribe link."}
           </p>
 
           {message && (
@@ -101,7 +101,7 @@ export default function Footer({ onOpenChat, chatOpen }) {
                 disabled={loading}
                 className="w-full sm:w-auto rounded-full bg-moss text-paper px-6 py-2.5 text-sm font-medium whitespace-nowrap hover:bg-moss/90 transition-colors disabled:opacity-50"
               >
-                {loading ? "Processing..." : mode === "subscribe" ? "Subscribe" : "Unsubscribe"}
+                {loading ? "Processing..." : mode === "subscribe" ? "Subscribe" : "Send unsubscribe link"}
               </button>
             </div>
 

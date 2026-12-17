@@ -12,7 +12,8 @@ import {
   submitContact,
   submitNewsletter,
   confirmNewsletter,
-  unsubscribeNewsletter,
+  requestNewsletterUnsubscribe,
+  confirmNewsletterUnsubscribe,
   getInquiries,
   updateInquiryStatus,
 } from "../controllers/inquiryController.js";
@@ -161,7 +162,8 @@ test("Part A.4 — Admin reviews and updates contact inquiry status", async () =
 async function newsletterRequest(handler, body) {
   const response = createMockRes();
   await handler({ body }, response);
-  return response;
+  const { statusCode, body: data, headers } = response;
+  return { statusCode, body: data, headers };
 }
 
 async function allowNewsletterRetry(email) {
@@ -219,32 +221,94 @@ test("Newsletter signup requires explicit consent and confirms exactly once", as
 
 test("Expired and unsubscribed links stay invalid after resubscription", async (t) => {
   const emails = mockResend(t);
+  const signupToken = (index) => emails.filter(({ link }) => link.pathname === "/newsletter/confirm")[index].token;
   const email = "unsubscribe_flow@evermore.test";
   await Newsletter.create({ email, status: "subscribed", consent: true, subscribedAt: new Date("2025-01-01") });
   assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).statusCode, 409);
   assert.equal((await Newsletter.findOne({ email })).subscribedAt.toISOString(), "2025-01-01T00:00:00.000Z");
 
-  assert.equal((await newsletterRequest(unsubscribeNewsletter, { email })).statusCode, 200);
+  assert.equal((await newsletterRequest(requestNewsletterUnsubscribe, { email })).statusCode, 202);
+  assert.equal((await Newsletter.findOne({ email })).status, "subscribed");
+  assert.equal((await newsletterRequest(confirmNewsletterUnsubscribe, { token: emails.at(-1).token })).statusCode, 200);
   assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).body.data.status, "pending");
   await Newsletter.updateOne({ email }, { confirmationExpiresAt: new Date(Date.now() - 1000) });
-  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[0].token })).statusCode, 410);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: signupToken(0) })).statusCode, 410);
   assert.equal((await Newsletter.findOne({ email })).status, "pending");
   await allowNewsletterRetry(email);
 
   assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).body.data.status, "pending");
-  const unsubscribed = await newsletterRequest(unsubscribeNewsletter, { email });
-  assert.equal(unsubscribed.body.data.status, "unsubscribed");
-  const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash");
+  const beforeRequest = await Newsletter.findOne({ email }).select("+confirmationTokenHash");
+  await Newsletter.updateOne({ email }, { $unset: { lastUnsubscribeAttemptAt: "" } });
+  assert.equal((await newsletterRequest(requestNewsletterUnsubscribe, { email })).statusCode, 202);
+  const requested = await Newsletter.findOne({ email }).select("+confirmationTokenHash +unsubscribeTokenHash");
+  assert.equal(requested.status, "pending");
+  assert.equal(requested.confirmationTokenHash, beforeRequest.confirmationTokenHash);
+  const unsubscribeToken = emails.at(-1).token;
+  assert.equal(emails.at(-1).link.pathname, "/newsletter/unsubscribe");
+  assert.equal(requested.unsubscribeTokenHash, createHash("sha256").update(unsubscribeToken).digest("hex"));
+  assert.equal((await newsletterRequest(confirmNewsletterUnsubscribe, { token: signupToken(1) })).statusCode, 410);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: unsubscribeToken })).statusCode, 410);
+  const claims = await Promise.all([
+    newsletterRequest(confirmNewsletterUnsubscribe, { token: unsubscribeToken }),
+    newsletterRequest(confirmNewsletterUnsubscribe, { token: unsubscribeToken }),
+  ]);
+  assert.deepEqual(claims.map(({ statusCode }) => statusCode).sort(), [200, 410]);
+  const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash +unsubscribeTokenHash");
   assert.equal(saved.status, "unsubscribed");
   assert.ok(saved.unsubscribedAt instanceof Date);
   assert.equal(saved.confirmationTokenHash, undefined);
-  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[1].token })).statusCode, 410);
+  assert.equal(saved.unsubscribeTokenHash, undefined);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: signupToken(1) })).statusCode, 410);
   await allowNewsletterRetry(email);
 
   assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).body.data.status, "pending");
-  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[1].token })).statusCode, 410);
-  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[2].token })).statusCode, 200);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: signupToken(1) })).statusCode, 410);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: signupToken(2) })).statusCode, 200);
   assert.equal((await Newsletter.findOne({ email })).unsubscribedAt, null);
+});
+
+test("Unsubscribe requests use a generic response and enforce cooldown across concurrent requests", async (t) => {
+  const emails = mockResend(t);
+  const email = "unsubscribe_generic@evermore.test";
+  const stopped = "unsubscribe_stopped@evermore.test";
+  const unknown = "unsubscribe_unknown@evermore.test";
+  await Newsletter.create([
+    { email, status: "subscribed", consent: true },
+    { email: stopped, status: "unsubscribed", consent: true },
+  ]);
+  const replies = await Promise.all([unknown, stopped, email, email].map(
+    (address) => newsletterRequest(requestNewsletterUnsubscribe, { email: address })
+  ));
+  assert.equal(replies[0].statusCode, 202);
+  assert.equal(replies[0].body.data, null);
+  assert.match(replies[0].body.message, /If this address/);
+  for (const reply of replies.slice(1)) assert.deepEqual(reply, replies[0]);
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0].to, [email]);
+  assert.equal(await Newsletter.exists({ email: unknown }), null);
+  assert.equal((await Newsletter.findOne({ email })).status, "subscribed");
+});
+
+test("Expired unsubscribe links cannot be used and a failed resend preserves the last valid link", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const emails = mockResend(t, (attempt) => attempt === 3
+    ? new Response(null, { status: 503 })
+    : Response.json({ id: "fixture-delivery" }));
+  const email = "unsubscribe_retry@evermore.test";
+  await Newsletter.create({ email, status: "subscribed", consent: true });
+  const accepted = await newsletterRequest(requestNewsletterUnsubscribe, { email });
+  await Newsletter.updateOne({ email }, {
+    $set: { unsubscribeExpiresAt: new Date(Date.now() - 1000) },
+    $unset: { lastUnsubscribeAttemptAt: "" },
+  });
+  assert.equal((await newsletterRequest(confirmNewsletterUnsubscribe, { token: emails[0].token })).statusCode, 410);
+  await newsletterRequest(requestNewsletterUnsubscribe, { email });
+  await Newsletter.updateOne({ email }, { $unset: { lastUnsubscribeAttemptAt: "" } });
+  const failed = await newsletterRequest(requestNewsletterUnsubscribe, { email });
+  assert.deepEqual(failed, accepted);
+  assert.equal((await newsletterRequest(confirmNewsletterUnsubscribe, { token: emails[2].token })).statusCode, 410);
+  assert.equal((await Newsletter.findOne({ email })).status, "subscribed");
+  assert.equal((await newsletterRequest(confirmNewsletterUnsubscribe, { token: emails[1].token })).statusCode, 200);
 });
 
 test("Resend failures stay pending and a failed resend preserves the last delivered link", async (t) => {

@@ -15,9 +15,11 @@ dotenv.config();
 
 const app = express();
 const isVercel = process.env.VERCEL === "1";
+const isProduction = process.env.NODE_ENV === "production";
+app.disable("x-powered-by");
 
 // Match the number of trusted reverse proxy hops in front of Express.
-const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
 app.set("trust proxy", Number.isSafeInteger(proxyHops) && proxyHops >= 0 ? proxyHops : 0);
 
 // Security headers
@@ -31,8 +33,8 @@ app.use((req, res, next) => {
 
 // CORS configuration with trusted origins
 const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim())
-  : ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"];
+  ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter((origin) => origin && origin !== "*")
+  : isProduction ? [] : ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"];
 
 if (isVercel) {
   for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]) {
@@ -43,10 +45,10 @@ if (isVercel) {
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes("*")) {
+      if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
-      return callback(new Error("CORS policy violation: origin not allowed"), false);
+      return callback(Object.assign(new Error("Origin not allowed"), { status: 403 }), false);
     },
     credentials: true,
   })

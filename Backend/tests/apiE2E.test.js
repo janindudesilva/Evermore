@@ -363,6 +363,25 @@ describe("EVERMORE End-to-End API Workflows", () => {
     });
     assert.equal(confirmed.status, 200);
     assert.equal((await confirmed.json()).data.status, "subscribed");
+
+    const unsubscribePath = `${baseUrl}/api/inquiries/newsletter/unsubscribe`;
+    const requested = await fetch(unsubscribePath, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "kasun@example.com" }),
+    });
+    assert.equal(requested.status, 202);
+    assert.equal(emails.length, 2);
+    assert.equal(emails[1].link.pathname, "/newsletter/unsubscribe");
+    assert.equal((await fetch(`${unsubscribePath}/confirm?token=${emails[1].token}`)).status, 404);
+    assert.equal((await Newsletter.findOne({ email: "kasun@example.com" })).status, "subscribed");
+    const removed = await fetch(`${unsubscribePath}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: emails[1].token }),
+    });
+    assert.equal(removed.status, 200);
+    assert.equal((await removed.json()).data.status, "unsubscribed");
   });
 
   it("Scenario 17 — Health check endpoint", async () => {

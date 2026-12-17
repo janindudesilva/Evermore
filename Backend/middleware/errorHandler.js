@@ -1,7 +1,7 @@
 import { ApiResponse } from "../utils/ApiResponse.js";
 
-export function notFound(req, res) {
-  return ApiResponse.error(res, `Route not found: ${req.originalUrl}`, 404);
+export function notFound(_req, res) {
+  return ApiResponse.error(res, "Route not found", 404);
 }
 
 export function errorHandler(err, req, res, next) { // eslint-disable-line no-unused-vars

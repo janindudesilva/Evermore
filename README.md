@@ -1,6 +1,6 @@
 # Evermore
 
-Full-stack e-commerce storefront and backend platform for the Evermore clothing brand, integrated with the [Evermore AI Shopping Assistant](../Evermore-AI-Assistant).
+Full-stack e-commerce storefront and backend platform for the Evermore clothing brand, integrated with the [Evermore AI Shopping Assistant](https://github.com/janindudesilva/Evermore-AI-Assistant).
 
 ## Main Features
 
@@ -68,61 +68,36 @@ cd Backend
 npm ci
 ```
 
-## Environment Variables
+## Environment configuration
 
-Copy `Backend/.env.example` to `Backend/.env` and configure:
+The [storefront template](.env.example) exposes only `VITE_API_URL`, an optional public Express origin without an `/api` suffix. Set it at build time when frontend and API use different origins. Leave it blank for the local Vite proxy or a same-origin deployment. Vite includes `VITE_*` values in browser assets.
 
-| Variable | Purpose |
-| --- | --- |
-| `PORT` | Backend listening port (default `5000`) |
-| `NODE_ENV` | `development`, `staging`, or `production` |
-| `MONGO_URI` | MongoDB replica-set connection URI |
-| `JWT_SECRET` | Cryptographically random secret (32+ chars) |
-| `CORS_ORIGIN` | Comma-separated allowed frontend origins |
-| `ASSISTANT_CHAT_URL` | AI assistant `/chat` endpoint URL |
-| `EVERMORE_INTERNAL_API_KEY` | Shared secret sent as `x-internal-key` to the assistant |
-| `CHAT_SESSION_SECRET` | HMAC-SHA256 signing secret for chat session tokens |
-| `MAX_CHAT_SESSIONS` | Chat session store capacity (default `2000`) |
-| `CHAT_SESSION_MONGO_URI` | Optional least-privileged MongoDB URI for durable `chat_sessions`. Express keeps verified chat context in memory when unset. |
-| `CHAT_SESSION_DB_NAME` | Database name for `chat_sessions` (default `evermore_assistant`) |
-| `LLM_MAX_CALLS_PER_TURN` | Shared model-attempt ceiling per turn (default `4`) |
-| `LLM_MAX_CALLS_PER_CONVERSATION` | Shared model-attempt ceiling per conversation (default `40`) |
-| `TRUST_PROXY_HOPS` | Express `trust proxy` hop count behind Render/reverse proxies |
+Configure Express from [Backend/.env.example](Backend/.env.example) and follow the [Express environment reference](Backend/README.md#environment-reference). See the [assistant repository](https://github.com/janindudesilva/Evermore-AI-Assistant) for its separate configuration.
 
-The backend also accepts the legacy `GEMINI_MAX_CALLS_PER_TURN` and `GEMINI_MAX_CALLS_PER_CONVERSATION` names and applies the stricter configured limit. Set `VITE_API_URL` to a separate backend origin when the storefront and API use different origins. Leave it unset when using the Vite dev proxy or Vercel’s same-origin routing.
+## Local startup
 
-## Local Startup
+Install dependencies with `npm ci` in the storefront root, `Backend`, and the assistant's `evermore-assistant` folder. Use a development MongoDB replica set for Express.
 
-The store backend reads products and accounts from the MongoDB database configured by `MONGO_URI`.
+| Terminal working directory | Command | Local endpoint |
+| --- | --- | --- |
+| `D:\Evermore` | `npm run dev` | `http://localhost:5173` |
+| `D:\Evermore\Backend` | `npm run dev` | `http://127.0.0.1:5000/api/health` |
+| `D:\Evermore-AI-Assistant\evermore-assistant` | `npm start` | `http://127.0.0.1:3001/health` |
 
-```bash
-# Terminal 1: Start Express backend (http://127.0.0.1:5000)
-cd Backend
-npm run dev
-
-# Terminal 2: Start Vite frontend (http://127.0.0.1:5173)
-npm run dev
-
-# Terminal 3: Start the assistant from the sibling repository (port 3001)
-cd ../Evermore-AI-Assistant/evermore-assistant
-npm start
-```
-
-Use the same `EVERMORE_INTERNAL_API_KEY` in the store backend and assistant. For the local store catalogue, set the assistant's `CATALOGUE_SOURCE=api` and `EVERMORE_BACKEND_URL=http://127.0.0.1:5000`. Set the backend's `ASSISTANT_CHAT_URL` to `http://127.0.0.1:3001/chat`. See the [assistant setup and rollback guide](../Evermore-AI-Assistant/docs/V2_ROLLOUT.md).
-
-## AI Assistant Integration
-
-`Backend/routes/chatRoutes.js` proxies storefront chat messages to `ASSISTANT_CHAT_URL` using timing-safe `x-internal-key` authentication, binds sessions to the verified customer ID (`req.user._id`) or signed guest token, rotates tokens on login/logout/reset, and enforces pre-model guards for external retailers and unauthenticated order requests.
+Set Express's `ASSISTANT_CHAT_URL=http://127.0.0.1:3001/chat`. For a local API catalogue, set the assistant's `CATALOGUE_SOURCE=api`, `EVERMORE_BACKEND_URL=http://127.0.0.1:5000`, and `SESSION_STORE=backend`. Use the same `EVERMORE_INTERNAL_API_KEY` on both servers.
 
 ## Deployment
 
-The root `vercel.json` defines a Vite storefront at `.` and an Express service at `Backend`. `/api/:path*` routes to Express. The storefront handles the catch-all and rewrites client-side routes to `/index.html`. Set `ASSISTANT_CHAT_URL` to the separate assistant service’s `/chat` endpoint when using the Vercel backend.
+| Service | Host and root | Build and start |
+| --- | --- | --- |
+| Vite storefront | Vercel Vite project, repository root `.` | `npm ci`, then `npm run build`. Output `dist`. Set `VITE_API_URL` to the Render Express HTTPS origin. |
+| Express API | Render Node Web Service, `Backend` | `npm ci`, then `npm start`. Health `/api/health`. Set the exact deployed storefront origin in `CORS_ORIGIN`. |
+| Node assistant | Render Docker Web Service in the sibling repository, `evermore-assistant` | `Dockerfile` runs `npm start`. Health `/health`. Point `EVERMORE_BACKEND_URL` to Express. |
 
-For deployments using separate Render services, use these project settings.
+The checked-in [Vercel configuration](vercel.json) also defines a Services deployment with `app` and `backend` under one domain. If choosing that topology, `/api/:path*` routes to Express and `VITE_API_URL` can be blank. Include any storefront custom domain in the Express allowlist. With a Vite-only project, verify the platform applies the SPA fallback to `/index.html` for direct requests. If Services routing is ignored in that project and deep links fail, use a dedicated storefront Vercel configuration with a top-level SPA rewrite. Verify its response headers separately.
 
-| Service | Render Type | Root Directory | Build Command | Start / Publish |
-| --- | --- | --- | --- | --- |
-| Storefront | Static Site | `.` | `npm ci && npm run build` | Publish: `dist` |
-| Store Backend | Node | `Backend` | `npm ci` | `npm start` (Health: `/api/health`) |
+## Verification
 
-For a Render Static Site, configure the SPA rewrite to `/index.html` and response security headers in the hosting settings. Those headers include `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: strict-origin-when-cross-origin`. The storefront builds the tracked `public/_redirects` file into `dist/`. The checked-in Vercel configuration defines its own rewrites.
+- From the storefront root, run `npm run build` and `node tests/chatWidget.browser.mjs`. The browser check uses Chrome and mocked API responses.
+- From `Backend`, run `npm test` with isolated test credentials and a MongoDB memory-server binary. Keep the sibling assistant checkout alongside this repository for cross-repository chat tests. See the [backend verification notes](Backend/README.md#offline-verification).
+- After deployment, verify direct links and refresh on `/shop`, `/admin/profile`, and `/newsletter/confirm`. Check catalogue images, sign-in, admin authorization, checkout and order isolation, and chat at desktop and mobile widths. Compare Express `/api/health`, Express `/api/chat/health`, and assistant `/health` independently. Use approved staging accounts and data for mutation checks.

@@ -13,7 +13,7 @@ const LOCAL_ASSISTANT_CHAT_URL = "http://127.0.0.1:3001/chat";
 
 function assistantChatUrl() {
   return process.env.ASSISTANT_CHAT_URL?.trim() ||
-    (process.env.VERCEL === "1" ? undefined : LOCAL_ASSISTANT_CHAT_URL);
+    (process.env.VERCEL === "1" || process.env.NODE_ENV === "production" ? undefined : LOCAL_ASSISTANT_CHAT_URL);
 }
 
 export const chatHealth = [

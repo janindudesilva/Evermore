@@ -137,17 +137,18 @@ export async function submitNewsletterApi(email, consent) {
   });
 }
 
-export function confirmNewsletterApi(token) {
-  return fetchJson("/api/inquiries/newsletter/confirm", {
+export function confirmNewsletterApi(token, { unsubscribe = false } = {}) {
+  const path = unsubscribe ? "/api/inquiries/newsletter/unsubscribe/confirm" : "/api/inquiries/newsletter/confirm";
+  return fetchJson(path, {
     method: "POST",
     body: JSON.stringify({ token }),
   });
 }
 
 /**
- * Unsubscribe from newsletter.
+ * Request an unsubscribe confirmation email.
  */
-export async function unsubscribeNewsletterApi(email) {
+export async function requestNewsletterUnsubscribeApi(email) {
   return fetchJson("/api/inquiries/newsletter/unsubscribe", {
     method: "POST",
     body: JSON.stringify({ email }),

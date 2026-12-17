@@ -6,6 +6,8 @@ import { confirmationHours, sendNewsletterConfirmation } from "../services/newsl
 
 const resendWaitMs = 60_000;
 const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
+const isNewsletterToken = (token) => typeof token === "string" && /^[a-zA-Z0-9_-]{43}$/.test(token);
+const isNewsletterEmail = (email) => email.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email);
 
 // POST /api/inquiries/contact
 export async function submitContact(req, res) {
@@ -69,7 +71,7 @@ export async function submitNewsletter(req, res) {
   const { email, consent } = req.body || {};
   if (typeof email !== "string" || !email.trim()) return ApiResponse.error(res, "Email address is required", 400);
   const normalizedEmail = email.trim().toLowerCase();
-  if (normalizedEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail)) {
+  if (!isNewsletterEmail(normalizedEmail)) {
     return ApiResponse.error(res, "Please provide a valid email address", 400);
   }
   if (consent !== true) return ApiResponse.error(res, "Consent is required to subscribe to the newsletter", 400);
@@ -133,7 +135,7 @@ export async function submitNewsletter(req, res) {
 export async function confirmNewsletter(req, res) {
   const { token } = req.body || {};
   const invalidLink = "This confirmation link is invalid, expired, or already used. Sign up again to request a new email.";
-  if (typeof token !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return ApiResponse.error(res, invalidLink, 410);
+  if (!isNewsletterToken(token)) return ApiResponse.error(res, invalidLink, 410);
 
   try {
     const now = new Date();
@@ -155,21 +157,73 @@ export async function confirmNewsletter(req, res) {
 }
 
 // POST /api/inquiries/newsletter/unsubscribe
-export async function unsubscribeNewsletter(req, res) {
+export async function requestNewsletterUnsubscribe(req, res) {
   const { email } = req.body || {};
-  if (typeof email !== "string" || !email.trim()) return ApiResponse.error(res, "Email address is required to unsubscribe", 400);
+  const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!isNewsletterEmail(normalizedEmail)) return ApiResponse.error(res, "Please provide a valid email address", 400);
+
   try {
-    const result = await Newsletter.updateOne({ email: email.trim().toLowerCase(), status: { $ne: "unsubscribed" } }, {
-      $set: { status: "unsubscribed", unsubscribedAt: new Date() },
-      $unset: { confirmationTokenHash: "", confirmationExpiresAt: "" },
-    });
-    const message = result.modifiedCount
-      ? "You have been successfully unsubscribed from THE EVERMORE newsletter."
-      : "This email address is not currently subscribed.";
-    return ApiResponse.success(res, message, { status: "unsubscribed" });
+    const now = Date.now();
+    const token = randomBytes(32).toString("base64url");
+    const hash = tokenHash(token);
+    const previous = await Newsletter.findOneAndUpdate({
+      email: normalizedEmail,
+      status: { $ne: "unsubscribed" },
+      $or: [
+        { lastUnsubscribeAttemptAt: null },
+        { lastUnsubscribeAttemptAt: { $lte: new Date(now - resendWaitMs) } },
+      ],
+    }, {
+      $set: {
+        unsubscribeTokenHash: hash,
+        unsubscribeExpiresAt: new Date(now + confirmationHours * 60 * 60 * 1000),
+        lastUnsubscribeAttemptAt: new Date(now),
+      },
+    }, { returnDocument: "before" }).select("+unsubscribeTokenHash").lean();
+
+    if (previous) {
+      try {
+        await sendNewsletterConfirmation(normalizedEmail, token, { unsubscribe: true });
+      } catch {
+        const restore = previous.unsubscribeTokenHash && previous.unsubscribeExpiresAt > new Date();
+        const tokenUpdate = restore
+          ? { $set: { unsubscribeTokenHash: previous.unsubscribeTokenHash, unsubscribeExpiresAt: previous.unsubscribeExpiresAt } }
+          : { $unset: { unsubscribeTokenHash: "", unsubscribeExpiresAt: "" } };
+        await Newsletter.updateOne({ _id: previous._id, unsubscribeTokenHash: hash }, tokenUpdate);
+      }
+    }
   } catch {
-    console.error("Could not process newsletter unsubscribe.");
-    return ApiResponse.error(res, "Could not process unsubscribe request.", 500);
+    console.error("Could not process newsletter unsubscribe link request.");
+  }
+  return ApiResponse.success(res, "If this address is on our mailing list, check your inbox for an unsubscribe link.", null, 202);
+}
+
+// POST /api/inquiries/newsletter/unsubscribe/confirm
+export async function confirmNewsletterUnsubscribe(req, res) {
+  const { token } = req.body || {};
+  const invalidLink = "This unsubscribe link is invalid, expired, or already used. Request a new link if needed.";
+  if (!isNewsletterToken(token)) return ApiResponse.error(res, invalidLink, 410);
+
+  try {
+    const now = new Date();
+    const result = await Newsletter.updateOne({
+      status: { $ne: "unsubscribed" },
+      unsubscribeTokenHash: tokenHash(token),
+      unsubscribeExpiresAt: { $gt: now },
+    }, {
+      $set: { status: "unsubscribed", unsubscribedAt: now },
+      $unset: {
+        unsubscribeTokenHash: "",
+        unsubscribeExpiresAt: "",
+        confirmationTokenHash: "",
+        confirmationExpiresAt: "",
+      },
+    });
+    if (!result.modifiedCount) return ApiResponse.error(res, invalidLink, 410);
+    return ApiResponse.success(res, "You have been unsubscribed from the Evermore Journal.", { status: "unsubscribed" });
+  } catch {
+    console.error("Could not confirm newsletter unsubscribe.");
+    return ApiResponse.error(res, "Could not complete your unsubscribe request. Please try again.", 500);
   }
 }
 
