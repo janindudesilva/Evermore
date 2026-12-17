@@ -3,10 +3,12 @@ import { Heart } from "lucide-react";
 import GarmentIcon from "./GarmentIcon";
 import { useWishlist } from "../context/WishlistContext";
 import { getProductImages } from "../utils/productImages";
+import { getProductPricing, getProductSwatch } from "../utils/productDetails";
 
 export default function ProductCard({ product }) {
   const prodId = product._id || product.id;
   const [image] = getProductImages(product);
+  const { price, regularPrice, savings } = getProductPricing(product);
   const { isWishlisted: checkWishlisted, toggleWishlist } = useWishlist();
   const isWishlisted = checkWishlisted(prodId);
 
@@ -42,13 +44,13 @@ export default function ProductCard({ product }) {
           <img
             src={image}
             alt={product.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            className="absolute inset-0 h-full w-full object-contain p-2 sm:p-3"
             loading="lazy"
           />
         ) : (
           <GarmentIcon
             type={product.type}
-            color={product.color}
+            color={getProductSwatch(product)}
             className="w-2/3 h-2/3 group-hover:scale-105 transition-transform duration-300"
           />
         )}
@@ -60,12 +62,13 @@ export default function ProductCard({ product }) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
           <p className="font-medium text-xs sm:text-sm leading-tight text-ink">{product.name}</p>
           <div className="text-left sm:text-right shrink-0">
-            {product.compareAt && (
+            {savings !== null && (
               <span className="text-xs text-muted line-through mr-1 font-mono-label">
-                ${product.compareAt}
+                ${regularPrice}
               </span>
             )}
-            <span className="font-mono-label text-xs sm:text-sm font-medium">${product.price}</span>
+            <span className="font-mono-label text-xs sm:text-sm font-medium">${price}</span>
+            {savings !== null && <span className="block text-xs font-medium text-moss">Save {savings}%</span>}
           </div>
         </div>
       </div>

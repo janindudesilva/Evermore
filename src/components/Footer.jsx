@@ -28,7 +28,7 @@ export default function Footer({ onOpenChat, chatOpen }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email.trim()) return;
+    if (loading || !email.trim()) return;
 
     if (mode === "subscribe" && !consent) {
       setIsError(true);
@@ -43,7 +43,7 @@ export default function Footer({ onOpenChat, chatOpen }) {
 
       if (mode === "subscribe") {
         const res = await submitNewsletterApi(email, consent);
-        setMessage(res.message || "Thank you for subscribing to THE EVERMORE.");
+        setMessage(res.message);
         setEmail("");
         setConsent(false);
       } else {
@@ -53,7 +53,7 @@ export default function Footer({ onOpenChat, chatOpen }) {
       }
     } catch (err) {
       setIsError(true);
-      setMessage(err.message || "Operation failed. Please check your email address.");
+      setMessage(err.status ? err.message : "We couldn’t reach the store right now. Please try again in a moment.");
     } finally {
       setLoading(false);
     }
@@ -75,6 +75,7 @@ export default function Footer({ onOpenChat, chatOpen }) {
 
           {message && (
             <div
+              role={isError ? "alert" : "status"}
               className={`mb-4 max-w-sm mx-auto p-3 rounded-xl text-xs flex items-center justify-center gap-2 ${
                 isError ? "bg-wine-soft text-wine border border-wine/20" : "bg-moss-soft text-moss border border-moss/20"
               }`}
@@ -84,10 +85,11 @@ export default function Footer({ onOpenChat, chatOpen }) {
             </div>
           )}
 
-          <form className="max-w-md mx-auto space-y-3" onSubmit={handleSubmit}>
+          <form id="evermore-journal" tabIndex={-1} className="mx-auto max-w-md scroll-mt-24 space-y-3" onSubmit={handleSubmit}>
             <div className="flex flex-col sm:flex-row items-center gap-2.5">
               <input
                 type="email"
+                aria-label="Email address for the Evermore Journal"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

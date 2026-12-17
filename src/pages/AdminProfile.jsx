@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
+import AdminSignOutButton from "../components/AdminSignOutButton";
 import { useAuth } from "../context/AuthContext";
 
 const inputClass = "w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm read-only:bg-card";
@@ -41,7 +42,10 @@ function ProfileForm({ user, updateProfile }) {
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-3xl font-semibold">Admin Profile</h1>
-        <Link to="/admin" className="rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-gold">Store Management</Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/admin" className="rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-gold">Store Management</Link>
+          <AdminSignOutButton />
+        </div>
       </div>
       <form onSubmit={save} className="rounded-2xl border border-line bg-card p-5 shadow-xs sm:p-7">
         <fieldset disabled={saving} className="grid gap-4 sm:grid-cols-2">

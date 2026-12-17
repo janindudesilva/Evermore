@@ -10,7 +10,7 @@ import ProductImage from "../models/ProductImage.js";
 import { generateToken } from "../utils/generateToken.js";
 
 let mongo, server, origin, admin, customer, adminToken, customerToken, png;
-const product = { name: "Linen Work Shirt", category: "Essentials", type: "shirt", price: 48, sizes: ["M"], stock: { M: 2 } };
+const product = { name: "Linen Work Shirt", category: "Essentials", type: "shirt", price: 48, colors: ["Cream"], sizes: ["M"], stock: { M: 2 } };
 
 before(async () => {
   process.env.JWT_SECRET = "fixture-only-admin-media-jwt-key";
@@ -106,4 +106,50 @@ test("admin upload persists after reads and edits, supports replacement, and kee
 
   const removed = await expectStatus(await upload(path, "PUT", adminToken, { removedImages: [replacement] }, []), 200);
   assert.deepEqual(removed.images, []);
+});
+
+test("garment colours and effective sale prices survive catalogue reads and checkout", async () => {
+  const products = "/api/products";
+  const details = { ...product, name: "Herringbone Vest", colors: ["Navy", "Cream"] };
+  await expectStatus(await json(products, "POST", adminToken, { ...details, colors: [] }), 400);
+  await expectStatus(await json(products, "POST", adminToken, { ...details, colors: ["Navy", " navy "] }), 400);
+  for (const salePrice of [0, -1, 48, 60, 21.999]) {
+    await expectStatus(await json(products, "POST", adminToken, { ...details, salePrice }), 400);
+  }
+
+  const created = await expectStatus(await json(products, "POST", adminToken, details), 201);
+  assert.deepEqual(created.colors, ["Navy", "Cream"]);
+  assert.equal(created.price, 48);
+  assert.equal(created.compareAt, null);
+  const path = `${products}/${created._id}`;
+  const saved = await expectStatus(await json(path, "PUT", adminToken, { colors: ["Cream", "Black"], price: 48, salePrice: 36.5 }), 200);
+  assert.deepEqual(saved.colors, ["Cream", "Black"]);
+  assert.equal(saved.color, "Cream");
+  assert.equal(saved.price, 36.5);
+  assert.equal(saved.compareAt, 48);
+  await expectStatus(await json(path, "PUT", adminToken, { price: 48, salePrice: 54 }), 400);
+  for (const url of [path, products]) {
+    const fetched = await expectStatus(await fetch(`${origin}${url}`), 200);
+    const entry = Array.isArray(fetched) ? fetched.find(({ _id }) => _id === created._id) : fetched;
+    assert.equal(entry.price, 36.5);
+  }
+
+  const order = await expectStatus(await json("/api/orders", "POST", customerToken, {
+    items: [{ productId: created._id, size: "M", qty: 1, price: 1 }],
+    customer: { name: "Fixture Customer", email: "customer@fixture.test", phone: "+94771234567" },
+    shippingAddress: { address: "10 Test Street", city: "Negombo", postalCode: "11500", country: "Sri Lanka" },
+    paymentMethod: "cod", idempotencyKey: "garment-sale-price-checkout",
+  }), 201);
+  assert.equal(order.items[0].price, 36.5);
+  assert.equal(order.subtotal, 36.5);
+  const cleared = await expectStatus(await json(path, "PUT", adminToken, { salePrice: null }), 200);
+  assert.equal(cleared.price, 48);
+  assert.equal(cleared.compareAt, null);
+  assert.deepEqual(cleared.colors, ["Cream", "Black"]);
+
+  const legacy = await expectStatus(await json(products, "POST", adminToken, { ...details, colors: undefined, color: "#1C1B19", price: 30, compareAt: 40 }), 201);
+  const legacyCleared = await expectStatus(await json(`${products}/${legacy._id}`, "PUT", adminToken, { price: 30, salePrice: null }), 200);
+  assert.equal(legacyCleared.price, 30);
+  assert.equal(legacyCleared.compareAt, null);
+  assert.equal(legacyCleared.color, "#1C1B19");
 });

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
+import { createHash } from "node:crypto";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import Inquiry from "../models/Inquiry.js";
 import Newsletter from "../models/Newsletter.js";
@@ -10,12 +11,14 @@ import User from "../models/User.js";
 import {
   submitContact,
   submitNewsletter,
+  confirmNewsletter,
   unsubscribeNewsletter,
   getInquiries,
   updateInquiryStatus,
 } from "../controllers/inquiryController.js";
 import { getProducts } from "../controllers/productController.js";
 import { getAllOrders } from "../controllers/orderController.js";
+import { mockResend } from "./helpers/mockResend.js";
 
 let mongod;
 
@@ -31,12 +34,17 @@ function createMockRes() {
       this.body = data;
       return this;
     },
+    headers: {},
+    setHeader(name, value) {
+      this.headers[name] = value;
+    },
   };
 }
 
 test("Setup in-memory MongoDB Replica Set for Inquiries and Pagination Tests", async () => {
   mongod = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(mongod.getUri());
+  await Newsletter.init();
   assert.equal(mongoose.connection.readyState, 1, "Connected to replica set");
 });
 
@@ -149,66 +157,128 @@ test("Part A.4 — Admin reviews and updates contact inquiry status", async () =
   assert.equal(checkDb.notes, "Answered via email.");
 });
 
-test("Part B.1 & B.2 — Newsletter subscription and duplicate prevention", async () => {
+
+async function newsletterRequest(handler, body) {
+  const response = createMockRes();
+  await handler({ body }, response);
+  return response;
+}
+
+async function allowNewsletterRetry(email) {
+  await Newsletter.updateOne({ email }, { lastConfirmationAttemptAt: new Date(Date.now() - 120_000) });
+}
+
+test("Newsletter signup requires explicit consent and confirms exactly once", async (t) => {
+  const emails = mockResend(t);
   const email = "subscriber_test@evermore.test";
+  for (const consent of [undefined, null, false, "true", 1]) {
+    const denied = await newsletterRequest(submitNewsletter, { email, consent });
+    assert.equal(denied.statusCode, 400);
+    assert.match(denied.body.message, /consent/i);
+  }
+  assert.equal(await Newsletter.exists({ email }), null);
+  assert.equal(emails.length, 0);
 
-  // First subscription
-  const req1 = { body: { email, consent: true } };
-  const res1 = createMockRes();
-  await submitNewsletter(req1, res1);
+  const signups = await Promise.all([
+    newsletterRequest(submitNewsletter, { email: " Subscriber_Test@evermore.test ", consent: true }),
+    newsletterRequest(submitNewsletter, { email, consent: true }),
+  ]);
+  assert.deepEqual(signups.map(({ statusCode }) => statusCode).sort(), [200, 429]);
+  assert.equal(signups.find(({ statusCode }) => statusCode === 200).body.message, "Check your inbox to confirm your subscription");
+  assert.ok(signups.find(({ statusCode }) => statusCode === 429).headers["Retry-After"] > 0);
+  assert.equal(emails.length, 1);
+  const { from, to, subject, token, link, html } = emails[0];
+  assert.equal(from, "THE EVERMORE <journal@sender.test>");
+  assert.deepEqual(to, [email]);
+  assert.equal(subject, "Confirm your Evermore Journal subscription");
+  assert.equal(link.origin, "https://storefront.test");
+  assert.equal(link.pathname, "/newsletter/confirm");
+  assert.equal(link.search, "");
+  assert.ok(html.includes(link.href));
 
-  assert.equal(res1.statusCode, 200);
-  assert.equal(res1.body.success, true);
+  const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash").lean();
+  assert.equal(saved.status, "pending");
+  assert.equal(saved.subscribedAt, null);
+  assert.equal(saved.consent, true);
+  assert.equal(saved.confirmationTokenHash, createHash("sha256").update(token).digest("hex"));
+  assert.ok(!JSON.stringify(saved).includes(token));
+  assert.equal(saved.confirmationExpiresAt - saved.lastConfirmationAttemptAt, 24 * 60 * 60 * 1000);
 
-  // Verify persistence in MongoDB
-  const subInDb = await Newsletter.findOne({ email });
-  assert.ok(subInDb, "Subscription must be stored in database");
-  assert.equal(subInDb.status, "subscribed");
-  assert.equal(subInDb.consent, true);
-
-  // Second subscription attempt with the exact same email -> Duplicate rejected (409)
-  const req2 = { body: { email, consent: true } };
-  const res2 = createMockRes();
-  await submitNewsletter(req2, res2);
-
-  assert.equal(res2.statusCode, 409, "Duplicate subscription must return 409 Conflict");
-  assert.equal(res2.body.success, false);
-  assert.match(res2.body.message, /already subscribed/i);
+  const attempts = await Promise.all([
+    newsletterRequest(confirmNewsletter, { token }),
+    newsletterRequest(confirmNewsletter, { token }),
+  ]);
+  assert.deepEqual(attempts.map(({ statusCode }) => statusCode).sort(), [200, 410]);
+  const active = await Newsletter.findOne({ email }).select("+confirmationTokenHash");
+  assert.equal(active.status, "subscribed");
+  assert.ok(active.subscribedAt instanceof Date);
+  assert.equal(active.confirmationTokenHash, undefined);
+  assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).statusCode, 409);
+  assert.equal(emails.length, 1);
 });
 
-test("Part B.3 & B.4 — Newsletter consent validation and unsubscribe / re-subscribe flow", async () => {
-  const email = "unsub_flow@evermore.test";
+test("Expired and unsubscribed links stay invalid after resubscription", async (t) => {
+  const emails = mockResend(t);
+  const email = "unsubscribe_flow@evermore.test";
+  await Newsletter.create({ email, status: "subscribed", consent: true, subscribedAt: new Date("2025-01-01") });
+  assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).statusCode, 409);
+  assert.equal((await Newsletter.findOne({ email })).subscribedAt.toISOString(), "2025-01-01T00:00:00.000Z");
 
-  // 1. Consent denied (consent: false) -> 400
-  const resDenied = createMockRes();
-  await submitNewsletter({ body: { email, consent: false } }, resDenied);
-  assert.equal(resDenied.statusCode, 400);
-  assert.match(resDenied.body.message, /consent/i);
+  assert.equal((await newsletterRequest(unsubscribeNewsletter, { email })).statusCode, 200);
+  assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).body.data.status, "pending");
+  await Newsletter.updateOne({ email }, { confirmationExpiresAt: new Date(Date.now() - 1000) });
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[0].token })).statusCode, 410);
+  assert.equal((await Newsletter.findOne({ email })).status, "pending");
+  await allowNewsletterRetry(email);
 
-  // 2. Subscribe with consent -> 200
-  const resSub = createMockRes();
-  await submitNewsletter({ body: { email, consent: true } }, resSub);
-  assert.equal(resSub.statusCode, 200);
+  assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).body.data.status, "pending");
+  const unsubscribed = await newsletterRequest(unsubscribeNewsletter, { email });
+  assert.equal(unsubscribed.body.data.status, "unsubscribed");
+  const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash");
+  assert.equal(saved.status, "unsubscribed");
+  assert.ok(saved.unsubscribedAt instanceof Date);
+  assert.equal(saved.confirmationTokenHash, undefined);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[1].token })).statusCode, 410);
+  await allowNewsletterRetry(email);
 
-  // 3. Unsubscribe -> 200
-  const resUnsub = createMockRes();
-  await unsubscribeNewsletter({ body: { email } }, resUnsub);
-  assert.equal(resUnsub.statusCode, 200);
-  assert.match(resUnsub.body.message, /unsubscribed/i);
+  assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).body.data.status, "pending");
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[1].token })).statusCode, 410);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[2].token })).statusCode, 200);
+  assert.equal((await Newsletter.findOne({ email })).unsubscribedAt, null);
+});
 
-  const unsubRecord = await Newsletter.findOne({ email });
-  assert.equal(unsubRecord.status, "unsubscribed");
-  assert.ok(unsubRecord.unsubscribedAt instanceof Date);
-
-  // 4. Re-subscribing re-activates subscriber
-  const resResub = createMockRes();
-  await submitNewsletter({ body: { email, consent: true } }, resResub);
-  assert.equal(resResub.statusCode, 200);
-  assert.match(resResub.body.message, /welcome back/i);
-
-  const resubRecord = await Newsletter.findOne({ email });
-  assert.equal(resubRecord.status, "subscribed");
-  assert.equal(resubRecord.unsubscribedAt, null);
+test("Resend failures stay pending and a failed resend preserves the last delivered link", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const emails = mockResend(t, (attempt) => {
+    if (attempt === 1) return Response.json({ message: "rate limited" }, { status: 429 });
+    if (attempt === 2) return Response.json({});
+    if (attempt === 4) throw new Error("Simulated provider network failure");
+    return Response.json({ id: "fixture-accepted-email" });
+  });
+  const email = "retry_flow@evermore.test";
+  for (const attempt of [0, 1]) {
+    const failed = await newsletterRequest(submitNewsletter, { email, consent: true });
+    assert.equal(failed.statusCode, 503);
+    assert.match(failed.body.message, /try again/i);
+    assert.doesNotMatch(failed.body.message, /check your inbox/i);
+    const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash");
+    assert.equal(saved.status, "pending");
+    assert.equal(saved.confirmationTokenHash, undefined);
+    assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).statusCode, 429);
+    assert.equal(emails.length, attempt + 1);
+    await allowNewsletterRetry(email);
+  }
+  const accepted = await newsletterRequest(submitNewsletter, { email, consent: true });
+  assert.equal(accepted.body.message, "Check your inbox to confirm your subscription");
+  await allowNewsletterRetry(email);
+  assert.equal((await newsletterRequest(submitNewsletter, { email, consent: true })).statusCode, 503);
+  assert.deepEqual(warnings.mock.calls.map(({ arguments: args }) => args), [
+    ["[newsletter] confirmation email failed", { reason: "provider_rejected", status: 429 }],
+    ["[newsletter] confirmation email failed", { reason: "invalid_provider_response" }],
+    ["[newsletter] confirmation email failed", { reason: "provider_unreachable" }],
+  ]);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[3].token })).statusCode, 410);
+  assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[2].token })).statusCode, 200);
 });
 
 test("Part C.1 — Product pagination with more records than one page", async () => {

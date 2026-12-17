@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, Navigate } from "react-router-dom";
 import {
   Plus,
@@ -14,9 +14,13 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import GarmentIcon from "../components/GarmentIcon";
+import GarmentColoursField from "../components/GarmentColoursField";
+import AdminSignOutButton from "../components/AdminSignOutButton";
+import DeactivateProductDialog from "../components/DeactivateProductDialog";
 import ProductImagePicker from "../components/ProductImagePicker";
 import { getProductsApi, fetchJson } from "../utils/api";
 import { getProductImages, saveProductWithUploads } from "../utils/productImages";
+import { getProductColours, getProductPricing, getProductSwatch } from "../utils/productDetails";
 
 const ALL_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
 
@@ -31,6 +35,8 @@ export default function AdminDashboard() {
   const [productsPagination, setProductsPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [deactivation, setDeactivation] = useState(null);
+  const productListHeading = useRef(null);
 
   // Orders state & pagination (Task C)
   const [orders, setOrders] = useState([]);
@@ -53,9 +59,10 @@ export default function AdminDashboard() {
   const [form, setForm] = useState({
     name: "",
     price: "",
+    salePrice: "",
     category: "Essentials",
     type: "tee",
-    color: "#1C1B19",
+    colours: [],
     description: "",
     images: [],
     sizes: [],
@@ -166,9 +173,10 @@ export default function AdminDashboard() {
     setForm({
       name: "",
       price: "",
+      salePrice: "",
       category: "Essentials",
       type: "tee",
-      color: "#1C1B19",
+      colours: [],
       description: "",
       images: [],
       sizes: [],
@@ -178,6 +186,7 @@ export default function AdminDashboard() {
 
   const startEdit = (product) => {
     const prodId = product._id || product.id;
+    const { regularPrice, salePrice } = getProductPricing(product);
     setEditingId(prodId);
     setSelectedImages([]);
     setRemovedImages([]);
@@ -195,10 +204,11 @@ export default function AdminDashboard() {
 
     setForm({
       name: product.name || "",
-      price: product.price !== undefined ? String(product.price) : "",
+      price: regularPrice == null ? "" : String(regularPrice),
+      salePrice: salePrice == null ? "" : String(salePrice),
       category: product.category || "Essentials",
       type: product.type || "tee",
-      color: product.color || "#1C1B19",
+      colours: getProductColours(product),
       description: product.description || "",
       images: product.images || [],
       sizes: productSizes,
@@ -244,6 +254,15 @@ export default function AdminDashboard() {
       setSaveError("Name and price are required.");
       return;
     }
+    if (!form.colours.length) {
+      setSaveError("Add at least one colour.");
+      return;
+    }
+    const salePrice = form.salePrice === "" ? null : Number(form.salePrice);
+    if (salePrice !== null && (salePrice <= 0 || salePrice >= Number(form.price))) {
+      setSaveError("Sale price must be positive and below the regular price.");
+      return;
+    }
     if (form.sizes.length === 0) {
       setSaveError("Please select at least one available clothing size.");
       return;
@@ -273,8 +292,9 @@ export default function AdminDashboard() {
         line: form.category,
         category: form.category,
         type: form.type,
-        color: form.color,
+        colors: form.colours,
         price: Number(form.price),
+        salePrice,
         description: form.description || `${form.name} in ${form.category}`,
         sizes: form.sizes,
         stock: stockPayload,
@@ -300,22 +320,11 @@ export default function AdminDashboard() {
     }
   };
 
-  const removeItem = async (id) => {
-    if (!confirm("Are you sure you want to deactivate this product?")) return;
-    try {
-      const res = await fetchJson(`/api/products/${id}`, {
-        method: "DELETE",
-      });
-      if (res.success) {
-        await fetchItems(productsPage);
-        if (editingId === id) resetForm();
-      } else {
-        throw new Error(res.message || "Failed to deactivate product.");
-      }
-    } catch (err) {
-      console.error("Delete product error:", err);
-      alert(err.message || "Failed to delete product from server.");
-    }
+  const deactivateProduct = async (id) => {
+    const res = await fetchJson(`/api/products/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!res.success) throw new Error(res.message || "Failed to deactivate product.");
+    await fetchItems(items.length === 1 && productsPage > 1 ? productsPage - 1 : productsPage);
+    if (editingId === id) resetForm();
   };
 
   const handleStatusChange = async (rawId, newStatus) => {
@@ -380,12 +389,17 @@ export default function AdminDashboard() {
 
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-10 pb-16 sm:pb-24">
+      {deactivation && <DeactivateProductDialog selection={deactivation} fallbackFocus={productListHeading}
+        onConfirm={deactivateProduct} onDismiss={() => setDeactivation(null)} />}
       <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
         <div>
           <p className="font-mono-label text-xs uppercase text-muted mb-1">Admin Panel</p>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold">Store Management</h1>
         </div>
-        <Link to="/admin/profile" className="rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-gold">Admin Profile</Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/admin/profile" className="rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-gold">Admin Profile</Link>
+          <AdminSignOutButton />
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
@@ -412,7 +426,7 @@ export default function AdminDashboard() {
           <div className="lg:col-span-7 xl:col-span-8 bg-card border border-line rounded-2xl overflow-hidden flex flex-col justify-between shadow-xs">
             <div>
               <div className="p-4 bg-paper/50 border-b border-line flex items-center justify-between">
-                <h3 className="font-medium text-sm">
+                <h3 ref={productListHeading} tabIndex={-1} className="font-medium text-sm">
                   Catalog Garments ({productsPagination.total || items.length})
                 </h3>
                 <button
@@ -446,7 +460,7 @@ export default function AdminDashboard() {
                             {image ? (
                               <img src={image} alt={p.name} className="w-full h-full object-cover" />
                             ) : (
-                              <GarmentIcon type={p.type || "jacket"} color={p.color || "#1C1B19"} className="w-8 h-8" />
+                              <GarmentIcon type={p.type || "jacket"} color={getProductSwatch(p)} className="w-8 h-8" />
                             )}
                           </div>
                           <div>
@@ -466,12 +480,14 @@ export default function AdminDashboard() {
                             <Edit2 size={14} />
                           </button>
                           <button
-                            onClick={() => removeItem(prodId)}
+                            type="button"
+                            onClick={(event) => setDeactivation({ id: prodId, name: p.name, trigger: event.currentTarget })}
                             disabled={saving}
                             className="p-1.5 rounded-lg border border-line text-ink-soft hover:text-wine hover:border-wine/50 transition-colors"
                             title="Deactivate Product"
+                            aria-label={`Deactivate ${p.name}`}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -517,11 +533,22 @@ export default function AdminDashboard() {
               <Field
                 label="Price (USD)"
                 type="number"
+                min="0"
+                step="0.01"
                 value={form.price}
                 onChange={(v) => setForm({ ...form, price: v })}
                 placeholder="128"
                 required
               />
+
+              <div className="space-y-1.5">
+                <Field label="Sale price (USD)" type="number" min="0.01" step="0.01" value={form.salePrice}
+                  onChange={(value) => setForm({ ...form, salePrice: value })} placeholder="Optional" />
+                {form.salePrice !== "" && (
+                  <button type="button" onClick={() => setForm({ ...form, salePrice: "" })}
+                    className="text-xs text-wine underline">Remove sale</button>
+                )}
+              </div>
 
               <label className="block">
                 <span className="text-xs font-medium mb-1 block">Category</span>
@@ -549,12 +576,8 @@ export default function AdminDashboard() {
                 </select>
               </label>
 
-              <Field
-                label="Color Hex"
-                value={form.color}
-                onChange={(v) => setForm({ ...form, color: v })}
-                placeholder="#1C1B19"
-              />
+              <GarmentColoursField key={`colours-${editingId ?? "new"}`} colours={form.colours}
+                onChange={(colours) => setForm({ ...form, colours })} />
 
               {/* Sizes and Stock Management */}
               <div>
@@ -876,12 +899,14 @@ function TabButton({ active, onClick, children }) {
   );
 }
 
-function Field({ label, value, onChange, placeholder, type = "text", required = false }) {
+function Field({ label, value, onChange, placeholder, type = "text", required = false, min, step }) {
   return (
     <label className="block">
       <span className="text-xs font-medium mb-1 block">{label}</span>
       <input
         type={type}
+        min={min}
+        step={step}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Search, AlertCircle, Package, X } from "lucide-react";
 import ProductCard from "../components/ProductCard";
 import CategoryPills from "../components/CategoryPills";
-import { categories } from "../data/products";
+import { categories } from "../data/shopCategories";
 import { getProductsApi } from "../utils/api";
 
 export default function Shop() {

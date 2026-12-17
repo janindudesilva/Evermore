@@ -9,8 +9,10 @@ const ALLOWED_PRODUCT_FIELDS = [
   "tag",
   "type",
   "color",
+  "colors",
   "price",
   "compareAt",
+  "salePrice",
   "description",
   "features",
   "images",
@@ -27,6 +29,48 @@ function sanitizeProductPayload(body) {
     }
   }
   return sanitized;
+}
+
+function validateColours(payload, creating = false) {
+  if (payload.colors === undefined) {
+    return (creating || payload.color !== undefined) &&
+      (typeof payload.color !== "string" || !payload.color.trim()) ? "Add at least one colour." : null;
+  }
+  const colours = Array.isArray(payload.colors)
+    ? payload.colors.map((name) => typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "") : [];
+  if (!colours.length || colours.some((name) => !/^\p{L}[\p{L}\p{M}\p{N} -]{0,47}$/u.test(name))) {
+    return "Add at least one colour using colour names of up to 48 characters.";
+  }
+  if (new Set(colours.map((name) => name.toLowerCase())).size !== colours.length) return "Colour names must be unique.";
+  payload.colors = colours;
+  payload.color = colours[0];
+  return null;
+}
+
+function applyPricing(payload, existing = {}) {
+  if (payload.price !== undefined) {
+    const price = Number(payload.price);
+    if (!Number.isFinite(price) || price < 0) return "Price must be a non-negative number";
+    payload.price = price;
+  }
+  if (payload.salePrice === undefined) {
+    if (payload.compareAt == null) return null;
+    const effectivePrice = payload.price ?? existing.price;
+    return typeof payload.compareAt === "number" && Number.isFinite(payload.compareAt) &&
+      effectivePrice > 0 && payload.compareAt > effectivePrice ? null : "Regular price must be above the sale price.";
+  }
+
+  const regularPrice = payload.price ?? (existing.compareAt > existing.price && existing.price > 0 ? existing.compareAt : existing.price);
+  const salePrice = payload.salePrice;
+  if (salePrice !== null && (typeof salePrice !== "number" || !Number.isFinite(salePrice) || salePrice <= 0 || salePrice >= regularPrice || Math.round(salePrice * 100) / 100 !== salePrice)) {
+    return "Sale price must be positive, below the regular price, and have at most two decimal places.";
+  }
+
+  // Keep price as the amount charged so catalogue, checkout and assistant consumers agree.
+  payload.price = salePrice ?? regularPrice;
+  payload.compareAt = salePrice === null ? null : regularPrice;
+  delete payload.salePrice;
+  return null;
 }
 
 // GET /api/products?category=Essentials&q=jacket&page=1&limit=24
@@ -91,11 +135,8 @@ export async function createProduct(req, res) {
       );
     }
 
-    const priceNum = Number(payload.price);
-    if (!Number.isFinite(priceNum) || priceNum < 0) {
-      return ApiResponse.error(res, "Price must be a non-negative number", 400);
-    }
-    payload.price = priceNum;
+    const detailsError = validateColours(payload, true) || applyPricing(payload);
+    if (detailsError) return ApiResponse.error(res, detailsError, 400);
 
     // Require explicit clothing sizes
     if (!Array.isArray(payload.sizes) || payload.sizes.length === 0) {
@@ -145,13 +186,8 @@ export async function updateProduct(req, res) {
     const existing = await Product.findById(req.params.id);
     if (!existing) return ApiResponse.error(res, "Product not found", 404);
 
-    if (payload.price !== undefined) {
-      const priceNum = Number(payload.price);
-      if (!Number.isFinite(priceNum) || priceNum < 0) {
-        return ApiResponse.error(res, "Price must be a non-negative number", 400);
-      }
-      payload.price = priceNum;
-    }
+    const detailsError = validateColours(payload) || applyPricing(payload, existing);
+    if (detailsError) return ApiResponse.error(res, detailsError, 400);
 
     if (payload.sizes !== undefined) {
       if (!Array.isArray(payload.sizes) || payload.sizes.length === 0) {

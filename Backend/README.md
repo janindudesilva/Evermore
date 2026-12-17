@@ -8,18 +8,30 @@ Express 5 + MongoDB backend for the Evermore e-commerce platform. See the [root 
 | --- | --- |
 | `npm start` | Run production server (`node server.js`) |
 | `npm run dev` | Run development server with `nodemon` |
-| `npm run dev:local` | Run the Windows fixture server (`node startTestServer.js`), which expects a cached MongoDB binary at the path configured in that script |
-| `npm run seed` | Safely seed baseline catalog/admin when database is empty (`ALLOW_SEED_OVERWRITE=false`) |
 | `npm test` | Run backend test suite (`node --test tests/**/*.test.js`) |
+
+Both startup commands use the MongoDB database configured by `MONGO_URI`. Product and admin records come from that database. Automated tests create their own isolated fixtures.
 
 ## API Endpoints
 
 - **Auth (`/api/auth`):** `POST /register`, `POST /login`, `POST /logout`, `GET /me`, `PUT /profile`
 - **Products (`/api/products`):** `GET /` (paginated), `GET /:id`, `GET /images/:id`, plus admin-only `POST /`, `PUT /:id`, `DELETE /:id`
 - **Orders (`/api/orders`):** `POST /` (atomic inventory reservation), `GET /mine`, `GET /:id`, `POST /:id/cancel` (pending orders only, restores stock), plus admin-only `GET /`, `PUT /:id/status`, `PUT /:id/payment`
-- **Inquiries (`/api/inquiries`):** `POST /contact`, `POST /newsletter`
+- **Inquiries (`/api/inquiries`):** `POST /contact`, `POST /newsletter`, `POST /newsletter/confirm`, `POST /newsletter/unsubscribe`
 - **Chat Proxy (`/api/chat`):** `GET /health`, `POST /`, `POST /rotate`
 - **Health:** `GET /api/health` (returns service status and MongoDB connectivity)
+
+## Evermore Journal confirmation
+
+Set these environment variables on the Express service in Render. Use the storefront origin that customers should open from the email.
+
+| Variable | Value |
+| --- | --- |
+| `RESEND_API_KEY` | A Resend key with sending access |
+| `NEWSLETTER_FROM_EMAIL` | A bare address on your verified Resend domain, for example `journal@theevermore.com` if `theevermore.com` is verified |
+| `NEWSLETTER_PUBLIC_URL` | The public HTTPS storefront origin, for example `https://evermorestorelk.vercel.app` |
+
+The backend supplies the `THE EVERMORE` display name. Confirmation links expire in 24 hours. The email opens the storefront’s `/newsletter/confirm` route, which sends the confirmation request only after the shopper clicks **Confirm**. The signup endpoint applies a one-minute cooldown per email address as well as its existing per-IP limit.
 
 ## Product image storage
 

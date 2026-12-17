@@ -7,8 +7,6 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "dev:local": "node startTestServer.js",
-    "seed": "node seed/seed.js",
     "test": "node --test tests/**/*.test.js"
   },
   "keywords": [

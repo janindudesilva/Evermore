@@ -22,6 +22,7 @@ const productSchema = new mongoose.Schema(
       required: [true, "Product type is required"],
     },
     color: { type: String, default: "#14140f" },
+    colors: { type: [String], default: undefined },
     price: {
       type: Number,
       required: [true, "Price is required"],

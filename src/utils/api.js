@@ -130,10 +130,17 @@ export async function submitContactApi(formData) {
 /**
  * Submit newsletter subscription to backend with consent.
  */
-export async function submitNewsletterApi(email, consent = true) {
+export async function submitNewsletterApi(email, consent) {
   return fetchJson("/api/inquiries/newsletter", {
     method: "POST",
     body: JSON.stringify({ email, consent }),
+  });
+}
+
+export function confirmNewsletterApi(token) {
+  return fetchJson("/api/inquiries/newsletter/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token }),
   });
 }
 

@@ -6,6 +6,8 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import app from "../server.js";
 import Product from "../models/Product.js";
 import User from "../models/User.js";
+import Newsletter from "../models/Newsletter.js";
+import { mockResend } from "./helpers/mockResend.js";
 
 describe("EVERMORE End-to-End API Workflows", () => {
   let mongod;
@@ -24,6 +26,7 @@ describe("EVERMORE End-to-End API Workflows", () => {
   before(async () => {
     mongod = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongod.getUri());
+    await Newsletter.init();
 
     // Seed Admin user
     await User.create({
@@ -128,6 +131,7 @@ describe("EVERMORE End-to-End API Workflows", () => {
         category: "Outerwear",
         type: "jacket",
         price: 120,
+        colors: ["Olive Green"],
         sizes: ["S", "M", "L"],
         stock: { S: 10, M: 5, L: 8 },
         description: "Tested over real HTTP",
@@ -318,7 +322,8 @@ describe("EVERMORE End-to-End API Workflows", () => {
     assert.equal(p.getStockForSize("M"), 3, "Stock must be restored to 3 after cancellation");
   });
 
-  it("Scenario 15 & 16 — Contact and Newsletter inquiries", async () => {
+  it("Scenario 15 & 16 — Contact and Newsletter inquiries", async (t) => {
+    const emails = mockResend(t);
     // Contact form inquiry
     const contactRes = await fetch(`${baseUrl}/api/inquiries/contact`, {
       method: "POST",
@@ -338,11 +343,26 @@ describe("EVERMORE End-to-End API Workflows", () => {
     const newsRes = await fetch(`${baseUrl}/api/inquiries/newsletter`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "kasun@example.com" }),
+      body: JSON.stringify({ email: "kasun@example.com", consent: true }),
     });
     const newsData = await newsRes.json();
     assert.equal(newsRes.status, 200);
     assert.equal(newsData.success, true);
+    assert.equal(newsData.data.status, "pending");
+    assert.equal(emails.length, 1);
+
+    const confirmPath = `${baseUrl}/api/inquiries/newsletter/confirm`;
+    const scanner = await fetch(confirmPath);
+    assert.equal(scanner.status, 404);
+    assert.equal((await Newsletter.findOne({ email: "kasun@example.com" })).status, "pending");
+
+    const confirmed = await fetch(confirmPath, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: emails[0].token }),
+    });
+    assert.equal(confirmed.status, 200);
+    assert.equal((await confirmed.json()).data.status, "subscribed");
   });
 
   it("Scenario 17 — Health check endpoint", async () => {

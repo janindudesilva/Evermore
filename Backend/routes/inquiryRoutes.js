@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   submitContact,
   submitNewsletter,
+  confirmNewsletter,
   unsubscribeNewsletter,
   getInquiries,
   updateInquiryStatus,
@@ -16,10 +17,12 @@ const inquiryLimiter = createRateLimiter({
   max: 10,
   message: "Too many requests submitted. Please try again later.",
 });
+const confirmationLimiter = createRateLimiter({ max: 30 });
 
 // Public endpoints with rate limiting
 router.post("/contact", inquiryLimiter, submitContact);
 router.post("/newsletter", inquiryLimiter, submitNewsletter);
+router.post("/newsletter/confirm", confirmationLimiter, confirmNewsletter);
 router.post("/newsletter/unsubscribe", inquiryLimiter, unsubscribeNewsletter);
 
 // Admin review endpoints

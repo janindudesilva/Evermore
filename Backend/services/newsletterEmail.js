@@ -1,0 +1,50 @@
+export const confirmationHours = 24;
+
+function rejectSend(reason, status) {
+  console.warn("[newsletter] confirmation email failed", { reason, ...(status && { status }) });
+  throw new Error("Could not send newsletter confirmation");
+}
+
+export async function sendNewsletterConfirmation(email, token) {
+  const key = process.env.RESEND_API_KEY?.trim();
+  const sender = process.env.NEWSLETTER_FROM_EMAIL?.trim();
+  if (!key) rejectSend("missing_api_key");
+  if (!/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(sender || "")) rejectSend("invalid_sender");
+
+  const storefront = URL.parse(process.env.NEWSLETTER_PUBLIC_URL ?? "");
+  if (!storefront) rejectSend("invalid_public_url");
+  const isLocal = storefront.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(storefront.hostname) && process.env.NODE_ENV !== "production";
+  if ((storefront.protocol !== "https:" && !isLocal) || storefront.username || storefront.password ||
+      storefront.pathname !== "/" || storefront.search || storefront.hash) {
+    rejectSend("invalid_public_url");
+  }
+
+  const link = new URL("/newsletter/confirm", storefront);
+  link.hash = new URLSearchParams({ token }).toString();
+  const message = "Confirm your subscription to the Evermore Journal for new collections, restocks, and seasonal previews.";
+  const expiry = `This link expires in ${confirmationHours} hours. If you didn’t request this, you can ignore this email.`;
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(8000),
+    redirect: "error",
+    body: JSON.stringify({
+      from: `THE EVERMORE <${sender}>`,
+      to: [email],
+      subject: "Confirm your Evermore Journal subscription",
+      text: `THE EVERMORE\n\n${message}\n\nOpen your confirmation page: ${link}\n\n${expiry}`,
+      html: `<div style="background:#f6f2e9;padding:28px 16px;color:#26382c;font-family:Arial,sans-serif">
+        <div style="max-width:520px;margin:auto;background:#fffdf6;border:1px solid #ded7c9;border-radius:18px;padding:28px">
+          <p style="font-size:13px;letter-spacing:0.12em">THE EVERMORE</p>
+          <h1 style="font-size:24px">Confirm your Evermore Journal subscription</h1>
+          <p style="line-height:1.5">${message}</p>
+          <p><a href="${link}" style="display:inline-block;background:#26382c;color:#fffdf6;border-radius:24px;padding:12px 20px;text-decoration:none">Open confirmation page</a></p>
+          <p style="font-size:14px;line-height:1.5">${expiry}</p>
+        </div></div>`,
+    }),
+  }).catch((error) => rejectSend(error.name === "TimeoutError" ? "provider_timeout" : "provider_unreachable"));
+
+  if (!response.ok) rejectSend("provider_rejected", response.status);
+  const data = await response.json().catch(() => rejectSend("invalid_provider_response"));
+  if (typeof data?.id !== "string" || !data.id.trim()) rejectSend("invalid_provider_response");
+}

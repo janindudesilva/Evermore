@@ -5,8 +5,7 @@ import ProductCard from "../components/ProductCard";
 import CategoryPills from "../components/CategoryPills";
 import CrestPoloPreview from "../components/CrestPoloPreview";
 import { getProductsApi } from "../utils/api";
-
-const categories = ["All", "New Arrivals", "Outerwear", "Essentials", "Featured"];
+import { categories } from "../data/shopCategories";
 
 export default function Home() {
   const [active, setActive] = useState("All");

@@ -88,11 +88,12 @@ Copy `Backend/.env.example` to `Backend/.env` and configure:
 | `LLM_MAX_CALLS_PER_TURN` | Shared model-attempt ceiling per turn (default `4`) |
 | `LLM_MAX_CALLS_PER_CONVERSATION` | Shared model-attempt ceiling per conversation (default `40`) |
 | `TRUST_PROXY_HOPS` | Express `trust proxy` hop count behind Render/reverse proxies |
-| `ALLOW_SEED_OVERWRITE` | Keep `false` in staging/production |
 
 The backend also accepts the legacy `GEMINI_MAX_CALLS_PER_TURN` and `GEMINI_MAX_CALLS_PER_CONVERSATION` names and applies the stricter configured limit. Set `VITE_API_URL` to a separate backend origin when the storefront and API use different origins. Leave it unset when using the Vite dev proxy or Vercel’s same-origin routing.
 
 ## Local Startup
+
+The store backend reads products and accounts from the MongoDB database configured by `MONGO_URI`.
 
 ```bash
 # Terminal 1: Start Express backend (http://127.0.0.1:5000)

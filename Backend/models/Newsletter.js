@@ -12,8 +12,8 @@ const newsletterSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["subscribed", "unsubscribed"],
-      default: "subscribed",
+      enum: ["pending", "subscribed", "unsubscribed"],
+      default: "pending",
     },
     consent: {
       type: Boolean,
@@ -25,12 +25,15 @@ const newsletterSchema = new mongoose.Schema(
     },
     subscribedAt: {
       type: Date,
-      default: Date.now,
+      default: null,
     },
     unsubscribedAt: {
       type: Date,
       default: null,
     },
+    confirmationTokenHash: { type: String, select: false, unique: true, sparse: true },
+    confirmationExpiresAt: Date,
+    lastConfirmationAttemptAt: Date,
   },
   { timestamps: true }
 );

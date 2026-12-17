@@ -81,11 +81,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   const updateProfile = async (profileData) => {
+    const profileToken = localStorage.getItem("token");
     const res = await fetchJson("/api/auth/profile", {
       method: "PUT",
       body: JSON.stringify(profileData),
     });
-    if (res.success && res.data) {
+    // A response that arrives after sign-out must not restore the user.
+    if (res.success && res.data && profileToken && localStorage.getItem("token") === profileToken) {
       setUser(res.data);
     }
     return res.data;

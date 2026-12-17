@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, Check, Minus, Plus, ShieldCheck, Truck, RefreshCcw, Heart, Star, AlertCircle } from "lucide-react";
+import { ArrowLeft, Check, Minus, Plus, ShieldCheck, Truck, RefreshCcw, Heart, AlertCircle } from "lucide-react";
 import GarmentIcon from "../components/GarmentIcon";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { getProductByIdApi } from "../utils/api";
 import { getProductImages } from "../utils/productImages";
+import { getProductColours, getProductPricing, getProductSwatch } from "../utils/productDetails";
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -74,7 +75,7 @@ export default function ProductDetail() {
       <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-8 pb-16 sm:pb-24 animate-pulse">
         <div className="h-4 bg-card rounded w-36 mb-6" />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
-          <div className="lg:col-span-7 aspect-square rounded-3xl bg-card border border-line" />
+          <div className="lg:col-span-7 aspect-square max-h-[40svh] sm:max-h-[45svh] lg:max-h-[calc(100svh-11rem)] rounded-3xl bg-card border border-line" />
           <div className="lg:col-span-5 space-y-4">
             <div className="h-4 bg-card rounded w-24" />
             <div className="h-8 bg-card rounded w-3/4" />
@@ -106,6 +107,8 @@ export default function ProductDetail() {
   }
 
   const images = getProductImages(product);
+  const colours = getProductColours(product);
+  const { price, regularPrice, savings } = getProductPricing(product);
 
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 sm:pt-8 pb-16 sm:pb-24">
@@ -126,7 +129,7 @@ export default function ProductDetail() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-16 items-start">
         <div className="lg:col-span-7">
-          <div className="tag-notch relative aspect-square rounded-3xl bg-card border border-line flex items-center justify-center overflow-hidden shadow-xs">
+          <div className="tag-notch relative aspect-square max-h-[40svh] sm:max-h-[45svh] lg:max-h-[calc(100svh-11rem)] rounded-3xl bg-card border border-line flex items-center justify-center overflow-hidden shadow-xs">
             {product.tag && (
               <span className="absolute top-4 left-7 z-10 font-mono-label text-[9px] sm:text-[10px] uppercase bg-wine text-paper px-2 sm:px-2.5 py-1 rounded-full max-w-[calc(100%-3rem)] truncate">
                 {product.tag}
@@ -136,10 +139,10 @@ export default function ProductDetail() {
               <img
                 src={images[selectedImage] || images[0]}
                 alt={product.name}
-                className="w-full h-full object-cover"
+                className="absolute inset-0 h-full w-full object-contain p-3 sm:p-5"
               />
             ) : (
-              <GarmentIcon type={product.type || "jacket"} color={product.color || "#1C1B19"} className="w-2/3 h-2/3" />
+              <GarmentIcon type={product.type || "jacket"} color={getProductSwatch(product)} className="w-2/3 h-2/3" />
             )}
           </div>
 
@@ -148,6 +151,8 @@ export default function ProductDetail() {
               {images.map((url, idx) => (
                 <button
                   key={idx}
+                  type="button"
+                  aria-pressed={selectedImage === idx}
                   onClick={() => setSelectedImage(idx)}
                   className={`w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 overflow-hidden shrink-0 transition-all ${
                     selectedImage === idx
@@ -158,7 +163,7 @@ export default function ProductDetail() {
                   <img
                     src={url}
                     alt={`${product.name} ${idx + 1}`}
-                    className="w-full h-full object-cover"
+                    className="h-full w-full object-contain p-1"
                   />
                 </button>
               ))}
@@ -170,23 +175,19 @@ export default function ProductDetail() {
           <p className="font-mono-label text-xs uppercase text-muted mb-2">
             THE EVERMORE · {product.category}
           </p>
-          <div className="flex items-start justify-between mb-2 gap-2">
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold">{product.name}</h1>
-            <span className="flex items-center gap-1 text-sm font-mono-label bg-card border border-line rounded-full px-2.5 py-1 shrink-0">
-              <Star size={12} className="fill-ink" /> {product.rating || 4.8} ({product.reviews || 0})
-            </span>
-          </div>
+          <h1 className="mb-2 font-display text-2xl sm:text-3xl font-semibold">{product.name}</h1>
           <div className="flex items-baseline gap-2 mb-5">
-            <span className="font-mono-label text-xl sm:text-2xl">${product.price}</span>
-            {product.compareAt && (
+            <span className="font-mono-label text-xl sm:text-2xl">${price}</span>
+            {savings !== null && (
               <>
-                <span className="font-mono-label text-muted line-through">${product.compareAt}</span>
+                <span className="font-mono-label text-muted line-through">${regularPrice}</span>
                 <span className="text-xs font-medium text-moss bg-moss-soft px-2 py-0.5 rounded-full">
-                  Save {Math.round((1 - product.price / product.compareAt) * 100)}%
+                  Save {savings}%
                 </span>
               </>
             )}
           </div>
+          {colours.length > 0 && <p className="mb-3 text-sm text-ink-soft">{colours.length === 1 ? "Colour" : "Colours"} · {colours.join(", ")}</p>}
           <p className="text-ink-soft text-sm sm:text-base mb-6">{product.description}</p>
 
           {product.features && product.features.length > 0 && (
@@ -298,17 +299,10 @@ export default function ProductDetail() {
         </div>
       </div>
 
-      <div className="mt-16 bg-card border border-line rounded-2xl p-8">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div>
-            <h3 className="font-display text-xl font-semibold">Customer Reviews</h3>
-            <p className="text-sm text-muted">What buyers are saying</p>
-          </div>
-          <span className="flex items-center gap-1.5 font-mono-label text-sm bg-paper border border-line rounded-full px-3 py-1.5">
-            <Star size={13} className="fill-ink" /> {product.rating || 4.8} ({product.reviews || 0} reviews)
-          </span>
-        </div>
-      </div>
+      <section aria-labelledby="customer-reviews" className="mt-16 bg-card border border-line rounded-2xl p-8">
+        <h2 id="customer-reviews" className="font-display text-xl font-semibold">Customer Reviews</h2>
+        <p className="text-sm text-muted">Reviews aren’t available for this product yet.</p>
+      </section>
     </div>
   );
 }

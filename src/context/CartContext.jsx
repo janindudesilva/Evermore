@@ -1,8 +1,12 @@
-import { createContext, useContext, useMemo, useState, useEffect, useRef } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
+import { getProductByIdApi } from "../utils/api";
+import { getProductSwatch } from "../utils/productDetails";
 
 const CartContext = createContext(null);
 
 export function CartProvider({ children }) {
+  const { pathname } = useLocation();
   const [items, renderItems] = useState(() => {
     try {
       const saved = localStorage.getItem("evermore_cart");
@@ -12,10 +16,27 @@ export function CartProvider({ children }) {
     }
   });
   const currentItems = useRef(items);
-  const setItems = (update) => {
+  const setItems = useCallback((update) => {
     currentItems.current = update(currentItems.current);
     renderItems(currentItems.current);
-  };
+  }, []);
+
+  useEffect(() => {
+    const ids = [...new Set(currentItems.current.map((item) => item.id))];
+    if ((pathname !== "/cart" && pathname !== "/checkout") || !ids.length) return;
+    const controller = new AbortController();
+    Promise.allSettled(ids.map((id) => getProductByIdApi(id, { signal: controller.signal }))).then((results) => {
+      if (controller.signal.aborted) return;
+      const prices = new Map();
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled" && Number.isFinite(result.value.price) && result.value.price >= 0) {
+          prices.set(ids[index], result.value.price);
+        }
+      });
+      setItems((items) => items.map((item) => prices.has(item.id) ? { ...item, price: prices.get(item.id) } : item));
+    });
+    return () => controller.abort();
+  }, [pathname, setItems]);
 
   // Persist cart to localStorage
   useEffect(() => {
@@ -45,7 +66,7 @@ export function CartProvider({ children }) {
       const existing = prev.find((i) => i.key === key);
       if (existing) {
         const cappedQty = Math.min(sizeStock, existing.qty + requestedQty);
-        return prev.map((i) => (i.key === key ? { ...i, qty: cappedQty, maxStock: sizeStock } : i));
+        return prev.map((i) => (i.key === key ? { ...i, price: product.price, qty: cappedQty, maxStock: sizeStock } : i));
       }
       return [
         ...prev,
@@ -55,7 +76,7 @@ export function CartProvider({ children }) {
           name: product.name,
           price: product.price,
           type: product.type,
-          color: product.color,
+          color: getProductSwatch(product),
           size,
           qty: Math.min(sizeStock, requestedQty),
           maxStock: sizeStock,

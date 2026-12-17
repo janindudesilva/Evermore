@@ -160,6 +160,7 @@ test("Task B.1 & B.2 — Create a product without stock is rejected (no automati
   const req = {
     body: {
       name: "Unstocked Silk Shirt",
+      colors: ["Cream"],
       price: 95,
       category: "Essentials",
       type: "shirt",
@@ -180,6 +181,7 @@ test("Task B.3 — Create a product with missing size in stock is rejected", asy
   const req = {
     body: {
       name: "Partially Stocked Jacket",
+      colors: ["Olive Green"],
       price: 180,
       category: "Outerwear",
       type: "jacket",
@@ -200,6 +202,7 @@ test("Task B.4 — Create a product with zero stock (sold out) is permitted", as
   const req = {
     body: {
       name: "Sold Out Archive Blazer",
+      colors: ["Navy"],
       price: 290,
       category: "Outerwear",
       type: "jacket",
@@ -224,6 +227,7 @@ test("Task B.5 — Reject negative or fractional stock values", async () => {
   const reqNegative = {
     body: {
       name: "Negative Stock Trouser",
+      colors: ["Tan"],
       price: 120,
       category: "Essentials",
       type: "trousers",
@@ -240,6 +244,7 @@ test("Task B.5 — Reject negative or fractional stock values", async () => {
   const reqFractional = {
     body: {
       name: "Fractional Stock Tee",
+      colors: ["Black"],
       price: 45,
       category: "Essentials",
       type: "tee",

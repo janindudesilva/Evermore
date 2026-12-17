@@ -1,6 +1,11 @@
+import { createHash, randomBytes } from "node:crypto";
 import Inquiry from "../models/Inquiry.js";
 import Newsletter from "../models/Newsletter.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
+import { confirmationHours, sendNewsletterConfirmation } from "../services/newsletterEmail.js";
+
+const resendWaitMs = 60_000;
+const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 
 // POST /api/inquiries/contact
 export async function submitContact(req, res) {
@@ -61,105 +66,109 @@ export async function submitContact(req, res) {
 
 // POST /api/inquiries/newsletter
 export async function submitNewsletter(req, res) {
+  const { email, consent } = req.body || {};
+  if (typeof email !== "string" || !email.trim()) return ApiResponse.error(res, "Email address is required", 400);
+  const normalizedEmail = email.trim().toLowerCase();
+  if (normalizedEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail)) {
+    return ApiResponse.error(res, "Please provide a valid email address", 400);
+  }
+  if (consent !== true) return ApiResponse.error(res, "Consent is required to subscribe to the newsletter", 400);
+
+  const now = Date.now();
+  const token = randomBytes(32).toString("base64url");
+  const hash = tokenHash(token);
   try {
-    const { email, consent } = req.body || {};
-
-    if (!email || typeof email !== "string") {
-      return ApiResponse.error(res, "Email address is required", 400);
-    }
-    const emailRegex = /^\S+@\S+\.\S+$/;
-    const normalizedEmail = email.toLowerCase().trim();
-    if (!emailRegex.test(normalizedEmail)) {
-      return ApiResponse.error(res, "Please provide a valid email address", 400);
-    }
-
-    // Require consent (reject if consent is false or explicitly denied)
-    if (consent === false || consent === "false") {
-      return ApiResponse.error(
-        res,
-        "Consent is required to subscribe to the newsletter",
-        400
-      );
-    }
-
-    // Check for existing subscription
-    const existing = await Newsletter.findOne({ email: normalizedEmail });
-
-    if (existing) {
-      if (existing.status === "subscribed") {
-        return ApiResponse.error(
-          res,
-          "This email address is already subscribed to the EVERMORE newsletter.",
-          409
-        );
+    let previous;
+    try {
+      previous = await Newsletter.findOneAndUpdate({
+        email: normalizedEmail,
+        status: { $in: ["pending", "unsubscribed"] },
+        $or: [
+          { lastConfirmationAttemptAt: null },
+          { lastConfirmationAttemptAt: { $lte: new Date(now - resendWaitMs) } },
+        ],
+      }, {
+        $set: {
+          email: normalizedEmail,
+          consent: true,
+          status: "pending",
+          subscribedAt: null,
+          confirmationTokenHash: hash,
+          confirmationExpiresAt: new Date(now + confirmationHours * 60 * 60 * 1000),
+          lastConfirmationAttemptAt: new Date(now),
+        },
+      }, { upsert: true, runValidators: true, returnDocument: "before" }).select("+confirmationTokenHash").lean();
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      const existing = await Newsletter.findOne({ email: normalizedEmail }).select("status lastConfirmationAttemptAt").lean();
+      if (!existing) throw error;
+      if (!existing.status || existing.status === "subscribed") {
+        return ApiResponse.error(res, "This email address is already subscribed to the Evermore Journal.", 409);
       }
-      // Re-subscribe previous subscriber
-      existing.status = "subscribed";
-      existing.consent = true;
-      existing.subscribedAt = new Date();
-      existing.unsubscribedAt = null;
-      await existing.save();
-
-      return ApiResponse.success(
-        res,
-        "Welcome back! You have been re-subscribed to THE EVERMORE journal.",
-        { status: "subscribed" },
-        200
-      );
+      const remaining = (existing.lastConfirmationAttemptAt?.getTime() ?? now) + resendWaitMs - now;
+      res.setHeader("Retry-After", Math.max(1, Math.ceil(remaining / 1000)));
+      return ApiResponse.error(res, "Please wait a minute before requesting another confirmation email.", 429);
     }
 
-    // Create new persistent subscription
-    await Newsletter.create({
-      email: normalizedEmail,
+    try {
+      await sendNewsletterConfirmation(normalizedEmail, token);
+    } catch {
+      // A failed resend should leave the last unexpired link usable. A newer change takes precedence.
+      const restore = previous?.status === "pending" && previous.confirmationTokenHash && previous.confirmationExpiresAt > new Date();
+      const tokenUpdate = restore
+        ? { $set: { confirmationTokenHash: previous.confirmationTokenHash, confirmationExpiresAt: previous.confirmationExpiresAt } }
+        : { $unset: { confirmationTokenHash: "", confirmationExpiresAt: "" } };
+      await Newsletter.updateOne({ email: normalizedEmail, status: "pending", confirmationTokenHash: hash }, tokenUpdate);
+      return ApiResponse.error(res, "We couldn’t send the confirmation email right now. Please try again in a minute.", 503);
+    }
+
+    return ApiResponse.success(res, "Check your inbox to confirm your subscription", { status: "pending" });
+  } catch {
+    console.error("Could not process newsletter signup.");
+    return ApiResponse.error(res, "We couldn’t process your subscription right now. Please try again later.", 500);
+  }
+}
+
+// POST /api/inquiries/newsletter/confirm
+export async function confirmNewsletter(req, res) {
+  const { token } = req.body || {};
+  const invalidLink = "This confirmation link is invalid, expired, or already used. Sign up again to request a new email.";
+  if (typeof token !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return ApiResponse.error(res, invalidLink, 410);
+
+  try {
+    const now = new Date();
+    const result = await Newsletter.updateOne({
+      status: "pending",
       consent: true,
-      status: "subscribed",
+      confirmationTokenHash: tokenHash(token),
+      confirmationExpiresAt: { $gt: now },
+    }, {
+      $set: { status: "subscribed", subscribedAt: now, unsubscribedAt: null },
+      $unset: { confirmationTokenHash: "", confirmationExpiresAt: "" },
     });
-
-    return ApiResponse.success(
-      res,
-      "Thank you for subscribing to THE EVERMORE journal.",
-      { status: "subscribed" },
-      200
-    );
-  } catch (err) {
-    if (err.code === 11000) {
-      return ApiResponse.error(
-        res,
-        "This email address is already subscribed to the EVERMORE newsletter.",
-        409
-      );
-    }
-    console.error("Newsletter subscription error:", err.message);
-    return ApiResponse.error(res, "Could not process subscription.", 500);
+    if (!result.modifiedCount) return ApiResponse.error(res, invalidLink, 410);
+    return ApiResponse.success(res, "You’re subscribed to the Evermore Journal.", { status: "subscribed" });
+  } catch {
+    console.error("Could not confirm newsletter signup.");
+    return ApiResponse.error(res, "We couldn’t confirm your subscription right now. Please try again.", 500);
   }
 }
 
 // POST /api/inquiries/newsletter/unsubscribe
 export async function unsubscribeNewsletter(req, res) {
+  const { email } = req.body || {};
+  if (typeof email !== "string" || !email.trim()) return ApiResponse.error(res, "Email address is required to unsubscribe", 400);
   try {
-    const { email } = req.body || {};
-
-    if (!email || typeof email !== "string") {
-      return ApiResponse.error(res, "Email address is required to unsubscribe", 400);
-    }
-    const normalizedEmail = email.toLowerCase().trim();
-
-    const subscriber = await Newsletter.findOne({ email: normalizedEmail });
-    if (!subscriber || subscriber.status === "unsubscribed") {
-      return ApiResponse.success(res, "This email address is not currently subscribed.", {
-        status: "unsubscribed",
-      });
-    }
-
-    subscriber.status = "unsubscribed";
-    subscriber.unsubscribedAt = new Date();
-    await subscriber.save();
-
-    return ApiResponse.success(res, "You have been successfully unsubscribed from THE EVERMORE newsletter.", {
-      status: "unsubscribed",
+    const result = await Newsletter.updateOne({ email: email.trim().toLowerCase(), status: { $ne: "unsubscribed" } }, {
+      $set: { status: "unsubscribed", unsubscribedAt: new Date() },
+      $unset: { confirmationTokenHash: "", confirmationExpiresAt: "" },
     });
-  } catch (err) {
-    console.error("Newsletter unsubscribe error:", err.message);
+    const message = result.modifiedCount
+      ? "You have been successfully unsubscribed from THE EVERMORE newsletter."
+      : "This email address is not currently subscribed.";
+    return ApiResponse.success(res, message, { status: "unsubscribed" });
+  } catch {
+    console.error("Could not process newsletter unsubscribe.");
     return ApiResponse.error(res, "Could not process unsubscribe request.", 500);
   }
 }

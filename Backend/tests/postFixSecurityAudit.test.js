@@ -434,42 +434,6 @@ test("Security Audit — Unauthorized Modifications to Payment Status and Price 
   assert.equal(createdOrder.paymentStatus, "pending", "Payment status must remain pending");
 });
 
-test("Security Audit — Seed Safeguards Protect Catalog & Reject Default Admin Passwords", async () => {
-  // 1. Verify admin creation requires explicit environment variables and no fallback exists
-  const originalAdminEmail = process.env.ADMIN_EMAIL;
-  const originalAdminPass = process.env.ADMIN_INITIAL_PASSWORD;
-  delete process.env.ADMIN_EMAIL;
-  delete process.env.ADMIN_INITIAL_PASSWORD;
-
-  // With no env variables set, verify fallback "EvermoreAdmin2026!" does NOT exist or get created
-  const adminWithFallback = await User.findOne({ email: "admin@theevermore.com" });
-  assert.equal(adminWithFallback, null, "Default admin@theevermore.com must not exist");
-
-  // 2. Verify order count guard prevents destructive deletion of products
-  const productCount = await Product.countDocuments();
-  const orderCount = await Order.countDocuments();
-  assert.ok(productCount > 0, "Products exist in DB");
-  assert.ok(orderCount > 0, "Orders exist in DB");
-
-  // Simulate seed safeguard check logic
-  const isProduction = false;
-  const allowOverwrite = true;
-  let deletionExecuted = false;
-
-  if (orderCount > 0 && allowOverwrite) {
-    // Safeguard triggers: aborts deletion
-    deletionExecuted = false;
-  } else if (!isProduction && allowOverwrite && orderCount === 0) {
-    deletionExecuted = true;
-  }
-
-  assert.equal(deletionExecuted, false, "Product deletion must be blocked when orders exist");
-
-  // Restore env
-  if (originalAdminEmail) process.env.ADMIN_EMAIL = originalAdminEmail;
-  if (originalAdminPass) process.env.ADMIN_INITIAL_PASSWORD = originalAdminPass;
-});
-
 test("Teardown in-memory MongoDB Security Audit Instance", async () => {
   await mongoose.disconnect();
   await mongod.stop();

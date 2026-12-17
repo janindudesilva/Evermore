@@ -7,6 +7,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { connectDB, disconnectDB, getDatabaseHealth } from "../config/db.js";
 import { verifyStagingDatabase } from "../utils/verifyStagingConnection.js";
 import app from "../server.js";
+import User from "../models/User.js";
 
 let mongod;
 let replUri;
@@ -93,6 +94,11 @@ test("Startup Verification 4 — Health check endpoint returns 200 and passes pi
     assert.equal(data.database, "connected");
     assert.equal(data.ping, "ok");
     assert.equal(data.transactionsSupported, true);
+
+    const catalogue = await fetch(`${baseUrl}/api/products`);
+    assert.equal(catalogue.status, 200);
+    assert.deepEqual((await catalogue.json()).data, []);
+    assert.equal(await User.countDocuments({ role: "admin" }), 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
