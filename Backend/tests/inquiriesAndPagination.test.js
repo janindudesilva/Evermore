@@ -19,7 +19,7 @@ import {
 } from "../controllers/inquiryController.js";
 import { getProducts } from "../controllers/productController.js";
 import { getAllOrders } from "../controllers/orderController.js";
-import { mockResend } from "./helpers/mockResend.js";
+import { mockBrevo } from "./helpers/mockBrevo.js";
 
 let mongod;
 
@@ -171,7 +171,7 @@ async function allowNewsletterRetry(email) {
 }
 
 test("Newsletter signup requires explicit consent and confirms exactly once", async (t) => {
-  const emails = mockResend(t);
+  const emails = mockBrevo(t);
   const email = "subscriber_test@evermore.test";
   for (const consent of [undefined, null, false, "true", 1]) {
     const denied = await newsletterRequest(submitNewsletter, { email, consent });
@@ -189,14 +189,14 @@ test("Newsletter signup requires explicit consent and confirms exactly once", as
   assert.equal(signups.find(({ statusCode }) => statusCode === 200).body.message, "Check your inbox to confirm your subscription");
   assert.ok(signups.find(({ statusCode }) => statusCode === 429).headers["Retry-After"] > 0);
   assert.equal(emails.length, 1);
-  const { from, to, subject, token, link, html } = emails[0];
-  assert.equal(from, "THE EVERMORE <journal@sender.test>");
-  assert.deepEqual(to, [email]);
+  const { sender, to, subject, token, link, htmlContent } = emails[0];
+  assert.deepEqual(sender, { name: "THE EVERMORE", email: "journal@sender.test" });
+  assert.deepEqual(to, [{ email }]);
   assert.equal(subject, "Confirm your Evermore Journal subscription");
   assert.equal(link.origin, "https://storefront.test");
   assert.equal(link.pathname, "/newsletter/confirm");
   assert.equal(link.search, "");
-  assert.ok(html.includes(link.href));
+  assert.ok(htmlContent.includes(link.href));
 
   const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash").lean();
   assert.equal(saved.status, "pending");
@@ -220,7 +220,7 @@ test("Newsletter signup requires explicit consent and confirms exactly once", as
 });
 
 test("Expired and unsubscribed links stay invalid after resubscription", async (t) => {
-  const emails = mockResend(t);
+  const emails = mockBrevo(t);
   const signupToken = (index) => emails.filter(({ link }) => link.pathname === "/newsletter/confirm")[index].token;
   const email = "unsubscribe_flow@evermore.test";
   await Newsletter.create({ email, status: "subscribed", consent: true, subscribedAt: new Date("2025-01-01") });
@@ -268,7 +268,7 @@ test("Expired and unsubscribed links stay invalid after resubscription", async (
 });
 
 test("Unsubscribe requests use a generic response and enforce cooldown across concurrent requests", async (t) => {
-  const emails = mockResend(t);
+  const emails = mockBrevo(t);
   const email = "unsubscribe_generic@evermore.test";
   const stopped = "unsubscribe_stopped@evermore.test";
   const unknown = "unsubscribe_unknown@evermore.test";
@@ -284,16 +284,16 @@ test("Unsubscribe requests use a generic response and enforce cooldown across co
   assert.match(replies[0].body.message, /If this address/);
   for (const reply of replies.slice(1)) assert.deepEqual(reply, replies[0]);
   assert.equal(emails.length, 1);
-  assert.deepEqual(emails[0].to, [email]);
+  assert.deepEqual(emails[0].to, [{ email }]);
   assert.equal(await Newsletter.exists({ email: unknown }), null);
   assert.equal((await Newsletter.findOne({ email })).status, "subscribed");
 });
 
 test("Expired unsubscribe links cannot be used and a failed resend preserves the last valid link", async (t) => {
   t.mock.method(console, "warn", () => {});
-  const emails = mockResend(t, (attempt) => attempt === 3
+  const emails = mockBrevo(t, (attempt) => attempt === 3
     ? new Response(null, { status: 503 })
-    : Response.json({ id: "fixture-delivery" }));
+    : Response.json({ messageId: "<fixture-delivery@sender.test>" }, { status: 201 }));
   const email = "unsubscribe_retry@evermore.test";
   await Newsletter.create({ email, status: "subscribed", consent: true });
   const accepted = await newsletterRequest(requestNewsletterUnsubscribe, { email });
@@ -311,13 +311,13 @@ test("Expired unsubscribe links cannot be used and a failed resend preserves the
   assert.equal((await newsletterRequest(confirmNewsletterUnsubscribe, { token: emails[1].token })).statusCode, 200);
 });
 
-test("Resend failures stay pending and a failed resend preserves the last delivered link", async (t) => {
+test("Brevo failures stay pending and a failed resend preserves the last delivered link", async (t) => {
   const warnings = t.mock.method(console, "warn", () => {});
-  const emails = mockResend(t, (attempt) => {
+  const emails = mockBrevo(t, (attempt) => {
     if (attempt === 1) return Response.json({ message: "rate limited" }, { status: 429 });
-    if (attempt === 2) return Response.json({});
+    if (attempt === 2) return Response.json({}, { status: 201 });
     if (attempt === 4) throw new Error("Simulated provider network failure");
-    return Response.json({ id: "fixture-accepted-email" });
+    return Response.json({ messageId: "<fixture-accepted-email@sender.test>" }, { status: 201 });
   });
   const email = "retry_flow@evermore.test";
   for (const attempt of [0, 1]) {

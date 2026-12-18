@@ -6,7 +6,7 @@ function rejectSend(reason, status) {
 }
 
 export async function sendNewsletterConfirmation(email, token, { unsubscribe = false } = {}) {
-  const key = process.env.RESEND_API_KEY?.trim();
+  const key = process.env.BREVO_API_KEY?.trim();
   const sender = process.env.NEWSLETTER_FROM_EMAIL?.trim();
   if (!key) rejectSend("missing_api_key");
   if (!/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(sender || "")) rejectSend("invalid_sender");
@@ -26,17 +26,16 @@ export async function sendNewsletterConfirmation(email, token, { unsubscribe = f
     ? "Open the confirmation page and select Confirm to stop receiving the Evermore Journal."
     : "Confirm your subscription to the Evermore Journal for new collections, restocks, and seasonal previews.";
   const expiry = `This link expires in ${confirmationHours} hours. If you didn’t request this, you can ignore this email.`;
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    headers: { "api-key": key, Accept: "application/json", "Content-Type": "application/json" },
     signal: AbortSignal.timeout(8000),
     redirect: "error",
     body: JSON.stringify({
-      from: `THE EVERMORE <${sender}>`,
-      to: [email],
+      sender: { name: "THE EVERMORE", email: sender },
+      to: [{ email }],
       subject,
-      text: `THE EVERMORE\n\n${message}\n\nOpen your confirmation page: ${link}\n\n${expiry}`,
-      html: `<div style="background:#f6f2e9;padding:28px 16px;color:#26382c;font-family:Arial,sans-serif">
+      htmlContent: `<div style="background:#f6f2e9;padding:28px 16px;color:#26382c;font-family:Arial,sans-serif">
         <div style="max-width:520px;margin:auto;background:#fffdf6;border:1px solid #ded7c9;border-radius:18px;padding:28px">
           <p style="font-size:13px;letter-spacing:0.12em">THE EVERMORE</p>
           <h1 style="font-size:24px">${subject}</h1>
@@ -49,5 +48,5 @@ export async function sendNewsletterConfirmation(email, token, { unsubscribe = f
 
   if (!response.ok) rejectSend("provider_rejected", response.status);
   const data = await response.json().catch(() => rejectSend("invalid_provider_response"));
-  if (typeof data?.id !== "string" || !data.id.trim()) rejectSend("invalid_provider_response");
+  if (typeof data?.messageId !== "string" || !data.messageId.trim()) rejectSend("invalid_provider_response");
 }
