@@ -345,6 +345,37 @@ test("Brevo failures stay pending and a failed resend preserves the last deliver
   assert.equal((await newsletterRequest(confirmNewsletter, { token: emails[2].token })).statusCode, 200);
 });
 
+test("Brevo access rejections log only fixed diagnostic labels", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const cases = [
+    [401, "Unrecognized IP address 192.0.2.42", "ip_not_authorized"],
+    [401, "Invalid API key fixture-secret", "invalid_api_key"],
+    [403, 'Access denied for resource "transactionalEmail". The API key does not include the required permission.', "key_permission_denied"],
+    [403, "Your sending platform is currently disabled.", "sending_platform_unavailable"],
+    [403, "The sender private@sender.test is not valid.", "sender_not_allowed"],
+    [403, "Unrecognized response mentioning private@sender.test and fixture-secret", "unclassified"],
+  ];
+  const emails = mockBrevo(t, (attempt) => {
+    const [status, message] = cases[attempt - 1];
+    return Response.json({ message }, { status });
+  });
+  for (const [index, [status, , providerReason]] of cases.entries()) {
+    const email = `brevo_access_${index}@evermore.test`;
+    const failed = await newsletterRequest(submitNewsletter, { email, consent: true });
+    assert.equal(failed.statusCode, 503);
+    assert.match(failed.body.message, /try again/i);
+    assert.doesNotMatch(JSON.stringify(failed.body), new RegExp(providerReason));
+    assert.deepEqual(warnings.mock.calls[index].arguments, [
+      "[newsletter] confirmation email failed",
+      { reason: "provider_rejected", status, providerReason },
+    ]);
+    const saved = await Newsletter.findOne({ email }).select("+confirmationTokenHash");
+    assert.equal(saved.status, "pending");
+    assert.equal(saved.confirmationTokenHash, undefined);
+  }
+  assert.equal(emails.length, cases.length);
+});
+
 test("Part C.1 — Product pagination with more records than one page", async () => {
   // Clear any products and insert 15 products
   await Product.deleteMany({});

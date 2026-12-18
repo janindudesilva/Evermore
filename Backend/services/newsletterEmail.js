@@ -1,8 +1,34 @@
 export const confirmationHours = 24;
 
-function rejectSend(reason, status) {
-  console.warn("[newsletter] confirmation email failed", { reason, ...(status && { status }) });
+function rejectSend(reason, status, providerReason) {
+  console.warn("[newsletter] confirmation email failed", {
+    reason,
+    ...(status && { status }),
+    ...(providerReason && { providerReason }),
+  });
   throw new Error("Could not send newsletter confirmation");
+}
+
+async function classifyBrevoRejection(response) {
+  if (response.status !== 401 && response.status !== 403) return undefined;
+
+  const details = await response.json().catch(() => null);
+  const message = typeof details?.message === "string" ? details.message.toLowerCase() : "";
+
+  // Return only fixed labels. Provider messages may contain email or network details.
+  if (/unrecogni[sz]ed ip|unauthori[sz]ed ip|ip address is not authori[sz]ed/.test(message)) {
+    return "ip_not_authorized";
+  }
+  if (message.includes("access denied for resource") ||
+      message.includes("required permission")) return "key_permission_denied";
+  if (message.includes("key not found") || message.includes("invalid api key")) return "invalid_api_key";
+  if (message.includes("sending platform") || message.includes("smtp account is not yet activated") ||
+      message.includes("transactional platform")) return "sending_platform_unavailable";
+  if (message.includes("sender") &&
+      /not verified|not valid|invalid|not authenticated|not allowed|not authorized/.test(message)) {
+    return "sender_not_allowed";
+  }
+  return "unclassified";
 }
 
 export async function sendNewsletterConfirmation(email, token, { unsubscribe = false } = {}) {
@@ -46,7 +72,7 @@ export async function sendNewsletterConfirmation(email, token, { unsubscribe = f
     }),
   }).catch((error) => rejectSend(error.name === "TimeoutError" ? "provider_timeout" : "provider_unreachable"));
 
-  if (!response.ok) rejectSend("provider_rejected", response.status);
+  if (!response.ok) rejectSend("provider_rejected", response.status, await classifyBrevoRejection(response));
   const data = await response.json().catch(() => rejectSend("invalid_provider_response"));
   if (typeof data?.messageId !== "string" || !data.messageId.trim()) rejectSend("invalid_provider_response");
 }
