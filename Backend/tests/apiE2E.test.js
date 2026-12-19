@@ -7,7 +7,7 @@ import app from "../server.js";
 import Product from "../models/Product.js";
 import User from "../models/User.js";
 import Newsletter from "../models/Newsletter.js";
-import { mockBrevo } from "./helpers/mockBrevo.js";
+import { mockResend } from "./helpers/mockResend.js";
 
 describe("EVERMORE End-to-End API Workflows", () => {
   let mongod;
@@ -323,7 +323,7 @@ describe("EVERMORE End-to-End API Workflows", () => {
   });
 
   it("Scenario 15 & 16 — Contact and Newsletter inquiries", async (t) => {
-    const emails = mockBrevo(t);
+    const emails = mockResend(t);
     // Contact form inquiry
     const contactRes = await fetch(`${baseUrl}/api/inquiries/contact`, {
       method: "POST",
